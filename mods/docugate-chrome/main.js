@@ -2,6 +2,9 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, setWindowTitle, checking, hc, home, appHome, readTextFile, writeTextFile, knownAgents } from "herdr";
 
+// The owl is drawn light for dark bars; on a light theme it needs its navy copy to show.
+const isLight = (hex) => { const n = parseInt((hex ?? "#000").slice(1, 7), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140; };
+
 // Whenever Herdr opens, this PC shows up in the DocuGate phone app again, once it has a password
 // (set in Add machine, mods/docugate-phone). Same start as there.
 async function startPhone() {
@@ -90,7 +93,7 @@ export default class WorkspaceChrome extends View {
     }
     return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
-      .when(!collapsed, el => el.child(h_flex().flex_1().gap(8).items_center().child(image("mods/docugate/avatar.svg").size(20)).child(div().font_semibold().text_color(t.foreground).child("DocuGate"))))
+      .when(!collapsed, el => el.child(h_flex().flex_1().gap(8).items_center().child(image(`mods/docugate/${isLight(t.chrome) ? "avatar-light" : "avatar"}.svg`).size(20)).child(div().font_semibold().text_color(t.foreground).child("DocuGate"))))
       .when(!collapsed, el => el.child(this.button("search", svg("mods/docugate-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" }))))
       // On the macOS rail the traffic lights fill the row; the agents list's » unfolds it.
       .when(!(collapsed && window()?.platform === "macos"), el => el.child(this.button("sidebar-toggle", svg("mods/docugate-chrome/sidebar.svg").size(15), toggleSidebar)));
