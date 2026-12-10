@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, focused, exec, readTextFile, watchFolder, theme, checking, layout, run } from "herdr";
 import { parseGoals } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES } from "./prompt.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES, SECURITY_AUDIT, PRELAUNCH, WRITE_DOCS } from "./prompt.js";
 
 // This panel's block id in the shown layout, so the › button can hide it (Alt+G brings it back).
 function blockId(node) {
@@ -121,6 +121,15 @@ export default class DocuGate extends View {
         .tooltip("Prioritise: Claude puts the goals in order").accessibility_label("Prioritise goals")))
       .child(iconButton("collapse", icon("chevron", t.muted), (_e, cx) => setCollapsed(true, cx)));
 
+    // H2: three buttons that open Claude in plan mode with a prepared prompt, in a new tab of this project.
+    const ask = (name, task) => run("tab.new", { name, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task });
+    const actions = !this.root || location().on ? null : h_flex().gap(6).flex_wrap().children([
+      ["audit", "Security audit", SECURITY_AUDIT], ["prelaunch", "Pre-launch check", PRELAUNCH], ["docs", "Write the docs", WRITE_DOCS],
+    ].map(([key, label, task]) => div().id(`act-${key}`).h(26).px(10).flex().items_center().rounded(6)
+      .border_1().border_color(t.border).text_size(12).text_color(t.foreground)
+      .hover((st) => st.bg(t.hover)).on_click(() => ask(label, task))
+      .tooltip(`Opens Claude in plan mode: it reports first and changes nothing until you approve`).child(label)));
+
     if (goals.length === 0) {
       const canSetUp = !!this.root && !location().on;
       return v_flex().size_full().bg(t.surface).px(12).py(8).gap(16).child(head)
@@ -154,6 +163,7 @@ export default class DocuGate extends View {
     if (features) {
       return v_flex().id("root").size_full().bg(t.surface).px(12).py(8).gap(12).overflow_y_scrollbar()
         .child(head)
+        .when(!!actions, (el) => el.child(actions))
         .child(v_flex().gap(2).children(goals.map((g, i) => {
           const s = state(g), [d, n] = count(g), key = `f${i}`, open = !!this.open?.[key];
           return v_flex().gap(8).pb(open ? 8 : 0)
@@ -192,6 +202,7 @@ export default class DocuGate extends View {
 
     return v_flex().id("root").size_full().bg(t.surface).px(12).py(8).gap(12).overflow_y_scrollbar()
       .child(head)
+      .when(!!actions, (el) => el.child(actions))
       .when(!!nowCard, (el) => el.child(nowCard))
       .child(v_flex().gap(2).children(rest.map(([g, i]) => {
         const s = state(g), [d, n] = count(g), key = `g${i}`, open = !!this.open?.[key];
