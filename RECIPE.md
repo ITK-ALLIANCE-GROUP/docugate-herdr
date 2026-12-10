@@ -5,6 +5,8 @@ window title, and a Goals panel on the right that shows the focused project's `g
 team and its agents are working toward, how far each goal is, and a button that asks Claude to
 put them in order.
 
+![DocuGate](preview.png)
+
 **This pack runs programs.** The Goals panel runs `git rev-parse --show-toplevel` in the focused
 terminal's folder to find the project, reads `goals.md` there, and its Prioritise button opens a
 new tab running `claude --permission-mode plan`. It does not reach the network itself.
