@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Installs the DocuGate pack into Herdr: node install.mjs [--update]
 // Copies layouts/docugate.json and mods/docugate* into Herdr's home, never touching anything else.
 // Without --update an existing file that differs stops the install; --update replaces only the pack's own files.
