@@ -1,0 +1,148 @@
+// Add machine, the DocuGate way: give this PC a name and a password, and the DocuGate phone app
+// on the same Wi-Fi finds it by that name. Saving starts the phone server (server/server.mjs)
+// as the Herdr terminal "docugate-phone"; docugate-chrome starts it again whenever Herdr opens.
+// Opened from the sidebar's Add machine (`mod.open docugate-phone`). Other machines over ssh:
+// the link at the bottom opens Herdr's own dialog.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay, run } from "herdr";
+
+const CONFIG = () => `${home()}/.docugate/remote.json`;
+const SERVER = () => `${appHome()}/mods/docugate-phone/server/server.mjs`;
+
+/** Starts the phone server unless it already runs. Same as in docugate-chrome. */
+async function startPhone() {
+  const r = await hc(["get", "docugate-phone", "--json"]).catch(() => null);
+  if (/"state"\s*:\s*"live"/.test(r?.stdout ?? "")) return;
+  await hc(["rm", "docugate-phone"]).catch(() => null);
+  await hc(["run", "--bg", "--name", "docugate-phone", "--no-notify", "--label", "docugate=phone", "node", SERVER()]);
+}
+
+export default class PhoneAdd extends View {
+  init(_props, cx) {
+    this.name = InputState.new({ placeholder: "A name you'll recognise, like Studio PC" });
+    this.password = InputState.new({ placeholder: "At least 6 characters" });
+    this.password.set_masked(true);
+    for (const input of [this.name, this.password]) {
+      input.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
+      input.on("submit", (_e, cx) => this.save(cx));
+    }
+    this.state = "idle"; // idle | saving | saved
+    this.error = "";
+    this.current = null; // the name it is visible as now
+    this.machines = []; // other machines Herdr reaches over ssh
+    this.view = "form"; // "list" once this PC is set up, "form" to set or change its name and password
+    this.handle = cx.focus_handle();
+    cx.spawn(async (cx) => {
+      const text = await readTextFile(CONFIG()).catch(() => null);
+      let saved = {};
+      try { saved = JSON.parse(text ?? "{}"); } catch {}
+      const host = (await exec("hostname").catch(() => null))?.stdout?.trim() ?? "";
+      this.name.set_value(saved.name ?? host);
+      if (saved.hash) {
+        const r = await hc(["get", "docugate-phone", "--json"]).catch(() => null);
+        if (/"state"\s*:\s*"live"/.test(r?.stdout ?? "")) this.current = saved.name ?? host;
+      }
+      const m = await hc(["machine", "ls", "--json"]).catch(() => null);
+      try { this.machines = (JSON.parse(m?.stdout ?? "{}").machines ?? []).filter((x) => !x.temporary); } catch {}
+      if (this.current) this.view = "list";
+      this.password.focus();
+      cx.notify();
+    });
+  }
+
+  save(cx) {
+    const name = this.name.value().trim();
+    const password = this.password.value();
+    if (!name) { this.error = "Give this PC a name."; cx.notify(); return; }
+    if (password.length < 6) { this.error = "The password needs at least 6 characters."; cx.notify(); return; }
+    this.state = "saving";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        // The password goes through a file the server deletes at once, never on a command line.
+        const file = `${home()}/.docugate-password-${Date.now()}`;
+        await writeTextFile(file, password, null);
+        const r = await exec("node", [SERVER(), "--password-file", file, "--name", name], { timeout: 20000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout || "It could not save.").trim());
+        // A running server keeps the old password in memory: start it again.
+        await hc(["kill", "docugate-phone"]).catch(() => null);
+        await startPhone();
+        this.current = name;
+        this.state = "saved";
+        this.view = "list";
+        this.password.set_value("");
+      } catch (e) {
+        this.state = "idle";
+        this.error = /ENOENT|not found|not recognized/i.test(String(e?.message ?? e))
+          ? "Node.js is needed on this PC. Install it from nodejs.org, then try again."
+          : String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  close() { closeOverlay(props().overlay); }
+
+  field(t, id, label, input) {
+    return v_flex().gap(6)
+      .child(div().text_size(11.5).font_medium().text_color(t.dim).child(label))
+      .child(Input.new(input).id(id).h(34).px(10).items_center().rounded(8).border_1().border_color(t.input)
+        .bg(t.background).text_size(13).text_color(t.foreground));
+  }
+
+  row(t, id, name, sub, right) {
+    return h_flex().id(id).h(44).px(10).gap(10).items_center().rounded(8)
+      .child(svg("mods/docugate-chrome/monitor.svg").size(15).text_color(t.muted))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(name))
+        .child(div().truncate().text_size(11.5).text_color(t.dim).child(sub)))
+      .child(right ?? div());
+  }
+
+  button(t, id, label, onClick, solid) {
+    return div().id(id).h(30).px(12).flex().items_center().rounded(7).text_size(12.5).font_medium().cursor_pointer()
+      .when(solid, (el) => el.bg(t.solid).text_color(t.solid_foreground))
+      .when(!solid, (el) => el.border_1().border_color(t.input).bg(t.raised).text_color(t.foreground).hover((s) => s.bg(t.hover)))
+      .on_click(onClick).child(label);
+  }
+
+  render() {
+    const t = theme();
+    const saving = this.state === "saving";
+    const head = h_flex().items_center()
+      .child(div().flex_1().text_size(15).font_semibold().child(this.view === "list" ? "Machines" : "Add this PC to the DocuGate app"))
+      .child(div().id("dp-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc"));
+    const frame = v_flex().id("docugate-phone").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
+      .w_full().p(18).gap(14).bg(t.popover).text_color(t.foreground).child(head);
+
+    if (this.view === "list") {
+      return frame
+        .child(v_flex().gap(2)
+          .child(this.row(t, "dp-this", this.current, this.state === "saved" ? "Saved. Your phone can see it in the DocuGate app" : "This PC · your phone can see it in the DocuGate app",
+            this.button(t, "dp-change", "Change", (_e, cx) => { this.view = "form"; this.state = "idle"; this.password.focus(); cx.notify(); })))
+          .children(this.machines.map((m) => this.row(t, `dp-m-${m.name}`, m.name, `Over ssh · ${m.target ?? m.host ?? ""}`))))
+        .child(h_flex().justify_end()
+          .child(this.button(t, "dp-add", "Add machine", () => { this.close(); run("mod.open", { name: "machine-add" }); }, true)));
+    }
+
+    return frame
+      .child(div().text_size(12.8).line_height("19px").text_color(t.muted)
+        .child("Your phone finds this PC by its name on the same Wi-Fi. You type the password once on the phone."))
+      .child(this.field(t, "dp-name", "Name", this.name))
+      .child(this.field(t, "dp-password", this.current ? "New password" : "Password", this.password))
+      .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.foreground).child(this.error)))
+      .child(h_flex().items_center().gap(12)
+        .child(div().id("dp-other").flex_1().text_size(12).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground))
+          .when(Boolean(this.current), (el) => el.on_click((_e, cx) => { this.view = "list"; this.error = ""; cx.notify(); }).child("Back to machines"))
+          .when(!this.current, (el) => el.on_click(() => { this.close(); run("mod.open", { name: "machine-add" }); }).child("Add another machine over ssh")))
+        .child(div().id("dp-save").h(34).px(16).flex().items_center().rounded(8).bg(t.solid).text_color(t.solid_foreground)
+          .text_size(12.5).font_medium().cursor_pointer().when(saving, (el) => el.opacity(0.5))
+          .on_click((_e, cx) => { if (!saving) this.save(cx); })
+          .child(saving ? "Saving…" : "Save")));
+  }
+}

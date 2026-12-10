@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<g transform="translate(97.28 159.39601731601732) scale(6.871) translate(-0.9 -2.4)">
+  <mask id="gl10" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="36">
+    <rect width="48" height="36" fill="#fff"/>
+    <polygon points="24,19 30.5,25 24,33.5 17.5,25" fill="#000" stroke="#000" stroke-width="3.2" stroke-linejoin="round"/>
+  </mask>
+  <g mask="url(#gl10)">
+    <circle cx="12.5" cy="14" r="9.5" fill="none" stroke="#FAFAFA" stroke-width="4.2"/>
+    <circle cx="35.5" cy="14" r="9.5" fill="none" stroke="#FAFAFA" stroke-width="4.2"/>
+    <circle cx="14" cy="12.5" r="4.4" fill="#FAFAFA"/>
+    <circle cx="37" cy="12.5" r="4.4" fill="#FAFAFA"/>
+  </g>
+  <polygon points="24,19 24,33.5 17.5,25" fill="#FAFAFA"/>
+  <polygon points="24,19 30.5,25 24,33.5" fill="#BDBDBD"/>
+</g>
+</svg>

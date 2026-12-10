@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0E0F1A">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
+<title>DocuGate</title>
+<style>
+  :root { --bg:#0E0F1A; --panel:#171929; --raised:#20233a; --ink:#F5F0E3; --muted:#a3a3b8; --dim:#6c6e86;
+          --gold:#F4C43F; --navy:#1A1D4E; --working:#F4C43F; --done:#6fd39a; --blocked:#ff7a6b; }
+  * { box-sizing:border-box; margin:0; }
+  html, body { height:100%; background:var(--bg); color:var(--ink);
+    font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color:transparent; }
+  button, input, textarea { font:inherit; color:inherit; }
+  .screen { display:none; height:100dvh; flex-direction:column; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .screen.on { display:flex; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 18px; min-height:60px; }
+  header img { width:32px; height:32px; border-radius:8px; }
+  header h1 { font-size:18px; font-weight:650; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .icon-btn { background:none; border:0; width:44px; height:44px; border-radius:12px; display:grid; place-items:center; }
+  .icon-btn:active { background:var(--raised); }
+
+  /* Pair */
+  #pair { justify-content:center; align-items:center; padding:24px; gap:18px; text-align:center; }
+  #pair img { width:88px; height:88px; border-radius:22px; }
+  #pair h2 { font-size:26px; font-weight:700; letter-spacing:-0.01em; }
+  #pair p { color:var(--muted); max-width:300px; }
+  #code { width:260px; text-align:center; font-size:20px; padding:14px 12px;
+    background:var(--panel); border:2px solid var(--raised); border-radius:14px; outline:none; font-variant-numeric:tabular-nums; }
+  #code:focus { border-color:var(--gold); }
+  .primary { background:var(--gold); color:#1A1D4E; border:0; border-radius:14px; padding:14px 28px; font-weight:700; min-width:220px; }
+  .primary:active { transform:scale(0.98); }
+  .error { color:var(--blocked); min-height:1.4em; }
+
+  /* Agents */
+  #list { flex:1; overflow:auto; padding:4px 12px 24px; }
+  .agent { width:100%; display:flex; align-items:center; gap:14px; padding:14px 12px; background:none; border:0;
+    border-radius:16px; text-align:left; }
+  .agent:active { background:var(--panel); }
+  .avatar { width:44px; height:44px; border-radius:12px; background:var(--navy); display:grid; place-items:center;
+    font-weight:700; color:var(--gold); flex:none; position:relative; }
+  .dot { position:absolute; right:-3px; bottom:-3px; width:14px; height:14px; border-radius:50%; border:3px solid var(--bg); background:var(--dim); }
+  .dot.working { background:var(--working); } .dot.done { background:var(--done); } .dot.blocked { background:var(--blocked); }
+  .agent .name { font-weight:600; }
+  .agent .sub { color:var(--muted); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .agent > div:nth-child(2) { flex:1; min-width:0; }
+  .status { font-size:13px; color:var(--muted); }
+  .section { color:var(--dim); font-size:13px; padding:16px 12px 6px; }
+  .empty { color:var(--muted); text-align:center; padding:48px 24px; }
+
+  /* Chat */
+  #screen-text { flex:1; overflow:auto; margin:0 12px; padding:14px; background:var(--panel); border-radius:16px;
+    font:12.5px/1.45 ui-monospace, "Cascadia Mono", Menlo, monospace; white-space:pre-wrap; word-break:break-word; color:#e7e4da; }
+  #compose { display:flex; gap:10px; padding:12px; align-items:flex-end; }
+  #msg { flex:1; resize:none; max-height:140px; min-height:48px; padding:12px 14px; background:var(--panel);
+    border:2px solid var(--raised); border-radius:16px; outline:none; }
+  #msg:focus { border-color:var(--gold); }
+  #send { width:48px; height:48px; border-radius:50%; border:0; background:var(--gold); display:grid; place-items:center; flex:none; }
+  #send:disabled { opacity:0.4; }
+  #stop { background:var(--raised); border:0; border-radius:10px; padding:6px 12px; font-size:14px; color:var(--ink); }
+  #chat-status { font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+
+<section id="pair" class="screen">
+  <img src="/icon.svg" alt="DocuGate">
+  <h2>Talk to your agents</h2>
+  <p>Enter the password you chose for DocuGate Remote on your PC.</p>
+  <input id="code" type="password" autocomplete="current-password" aria-label="Password">
+  <button class="primary" id="pair-btn">Connect</button>
+  <div class="error" id="pair-error" role="alert"></div>
+</section>
+
+<section id="agents" class="screen">
+  <header>
+    <img src="/icon.svg" alt="">
+    <h1>Your agents</h1>
+    <button class="icon-btn" id="refresh" aria-label="Refresh">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
+    </button>
+  </header>
+  <div id="list"></div>
+</section>
+
+<section id="chat" class="screen">
+  <header>
+    <button class="icon-btn" id="back" aria-label="Back">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div style="flex:1;min-width:0">
+      <h1 id="chat-title"></h1>
+      <div id="chat-status"></div>
+    </div>
+    <button id="stop">Stop</button>
+  </header>
+  <pre id="screen-text" aria-live="polite"></pre>
+  <form id="compose">
+    <textarea id="msg" rows="1" placeholder="Message" aria-label="Message"></textarea>
+    <button id="send" aria-label="Send">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1A1D4E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
+  </form>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const show = (id) => document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("on", s.id === id));
+let current = null, timer = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/api/pair") { stop(); show("pair"); throw new Error("Pair first"); }
+  if (!r.ok) throw new Error(data.error || "Something went wrong");
+  return data;
+}
+function stop() { clearInterval(timer); timer = null; }
+
+// Pair
+$("pair-btn").onclick = async () => {
+  $("pair-error").textContent = "";
+  try { await api("/api/pair", { password: $("code").value }); loadAgents(); }
+  catch (e) { $("pair-error").textContent = e.message; }
+};
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pair-btn").click(); });
+
+// Agents
+const label = (t) => t.agent === "claude-code" ? "Claude Code" : t.agent?.replace(/\.exe$/, "") || "Terminal";
+const statusText = { working: "Working", done: "Done", blocked: "Needs you", idle: "Idle" };
+async function loadAgents() {
+  stop();
+  try {
+    const { terminals } = await api("/api/terminals");
+    show("agents");
+    const agents = terminals.filter((t) => t.status), shells = terminals.filter((t) => !t.status);
+    const row = (t) => `<button class="agent" data-t="${t.address}">
+        <div class="avatar">${(t.where || "?").trim()[0].toUpperCase()}<span class="dot ${t.status || ""}"></span></div>
+        <div><div class="name">${esc(t.where || t.address)}</div><div class="sub">${esc(label(t))} · ${esc(t.cwd || "")}</div></div>
+        <div class="status">${statusText[t.status] || ""}</div></button>`;
+    $("list").innerHTML = terminals.length === 0 ? `<div class="empty">No terminals are open in Herdr.</div>` :
+      (agents.length ? `<div class="section">Agents</div>` + agents.map(row).join("") : "") +
+      (shells.length ? `<div class="section">Terminals</div>` + shells.map(row).join("") : "");
+    $("list").querySelectorAll(".agent").forEach((b) => b.onclick = () => openChat(terminals.find((t) => t.address === b.dataset.t)));
+    timer = setInterval(() => document.visibilityState === "visible" && refreshList(), 4000);
+  } catch (e) { if (e.message !== "Pair first") $("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+async function refreshList() { if ($("agents").classList.contains("on")) { stop(); await loadAgents(); } }
+$("refresh").onclick = loadAgents;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// Chat
+async function openChat(t) {
+  stop(); current = t;
+  $("chat-title").textContent = t.where || t.address;
+  $("chat-status").textContent = `${label(t)}${t.status ? " · " + (statusText[t.status] || t.status) : ""}`;
+  $("screen-text").textContent = "Loading…";
+  show("chat");
+  await readScreen(true);
+  timer = setInterval(() => document.visibilityState === "visible" && readScreen(false), 2000);
+}
+async function readScreen(jump) {
+  if (!current) return;
+  const el = $("screen-text"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+  try {
+    const { text } = await api(`/api/read?t=${encodeURIComponent(current.address)}`);
+    if (el.textContent !== text) { el.textContent = text; if (jump || atEnd) el.scrollTop = el.scrollHeight; }
+  } catch (e) { if (e.message !== "Pair first") $("chat-status").textContent = e.message; }
+}
+$("back").onclick = () => { current = null; loadAgents(); };
+$("compose").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("msg").value.trim();
+  if (!text || !current) return;
+  $("send").disabled = true;
+  try { await api("/api/send", { t: current.address, text }); $("msg").value = ""; autosize(); setTimeout(() => readScreen(true), 600); }
+  catch (err) { $("chat-status").textContent = err.message; }
+  finally { $("send").disabled = false; }
+};
+$("stop").onclick = async () => { if (current) { try { await api("/api/interrupt", { t: current.address }); } catch (e) { $("chat-status").textContent = e.message; } } };
+const autosize = () => { const m = $("msg"); m.style.height = "auto"; m.style.height = Math.min(m.scrollHeight, 140) + "px"; };
+$("msg").addEventListener("input", autosize);
+
+// Start: already paired (cookie) goes straight to the agents.
+api("/api/terminals").then(loadAgents).catch(() => show("pair"));
+</script>
+</body>
+</html>

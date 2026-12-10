@@ -1,0 +1,9 @@
+{
+  "name": "DocuGate",
+  "short_name": "DocuGate",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E0F1A",
+  "theme_color": "#0E0F1A",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
