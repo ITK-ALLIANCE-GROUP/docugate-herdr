@@ -1,9 +1,9 @@
 # DocuGate
 
-Herdr dressed as DocuGate: the DocuGate icon and name at the top of the sidebar, "DocuGate" as the
-window title, and a Goals panel on the right that shows the focused project's `goals.md`: what the
-team and its agents are working toward, how far each goal is, and a button that asks Claude to
-put them in order.
+Your project's goals beside your agents. A Goals panel on the right shows the focused project's
+`goals.md`: what the team and its agents are working toward and how far each goal is, updating
+live, with a Prioritise button that asks Claude to put them in order. It also sets up the PC side
+of the DocuGate Remote phone app, so you can answer your agents from your phone.
 
 ![DocuGate](preview.png)
 
