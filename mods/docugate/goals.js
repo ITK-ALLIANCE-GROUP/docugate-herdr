@@ -6,7 +6,7 @@ export function parseGoals(md) {
     const line = raw.trim();
     const heading = /^##\s+(.+)$/.exec(line);
     if (heading) {
-      current = { title: heading[1].trim(), owner: null, criteria: [] };
+      current = { title: heading[1].trim(), owner: null, status: null, objective: null, criteria: [] };
       result.goals.push(current);
       continue;
     }
@@ -17,6 +17,10 @@ export function parseGoals(md) {
     }
     const owner = /^Owner:\s*([^·|]+)/i.exec(line);
     if (owner && current) current.owner = owner[1].trim();
+    const status = /(?:^|·|\|)\s*Status:\s*([\w-]+)/i.exec(line);
+    if (status && current) current.status = status[1].toLowerCase();
+    const objective = /^Objective:\s*(.+)$/i.exec(line);
+    if (objective && current) current.objective = objective[1].trim();
     const mission = /^Mission:\s*(.+)$/i.exec(line);
     if (mission && !current) result.mission = mission[1].trim();
   }

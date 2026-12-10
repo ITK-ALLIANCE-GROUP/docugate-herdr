@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, focused, exec, readTextFile, watchFolder, theme, checking, layout, run } from "herdr";
 import { parseGoals } from "./goals.js";
-import { PRIORITISE, SET_UP } from "./prompt.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES } from "./prompt.js";
 
 // This panel's block id in the shown layout, so the › button can hide it (Alt+G brings it back).
 function blockId(node) {
@@ -24,6 +24,7 @@ export default class DocuGate extends View {
     this.key = null;   // cwd + machine we last loaded for
     this.root = null;  // the repo root holding goals.md
     this.goals = null; // parsed goals.md, or null when there is none
+    this.features = null; // parsed features.md, the same way
     this.watch = null;
     this.follow(cx);
     if (checking()) return;
@@ -58,7 +59,7 @@ export default class DocuGate extends View {
         let paths;
         try { paths = await w; } catch { return; }
         if (this.key !== key) return;
-        if (paths.some((p) => /goals\.md$/i.test(p) || norm(p) === norm(root))) {
+        if (paths.some((p) => /(goals|features)\.md$/i.test(p) || norm(p) === norm(root))) {
           await this.load(root, on);
           cx.notify();
         }
@@ -67,13 +68,14 @@ export default class DocuGate extends View {
   }
 
   async load(root, on) {
-    if (!root) { this.goals = null; return; }
-    try {
-      const text = await readTextFile(`${root}/goals.md`, { on });
-      this.goals = text == null ? null : parseGoals(text);
-    } catch {
-      this.goals = null;
-    }
+    const read = async (name) => {
+      if (!root) return null;
+      try {
+        const text = await readTextFile(`${root}/${name}`, { on });
+        return text == null ? null : parseGoals(text);
+      } catch { return null; }
+    };
+    [this.goals, this.features] = await Promise.all([read("goals.md"), read("features.md")]);
   }
 
   async close() { this.watch?.cancel(); }
@@ -92,7 +94,10 @@ export default class DocuGate extends View {
     const iconButton = (key, el, onClick) => div().id(key).size(24).flex().items_center().justify_center().rounded(6)
       .hover((s) => s.bg(t.hover)).on_click(onClick).child(el);
 
-    const goals = this.goals?.goals ?? [];
+    const tab = localStorage.getItem("tab") === "features" ? "features" : "goals";
+    const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
+    const features = tab === "features";
+    const goals = (features ? this.features : this.goals)?.goals ?? [];
     const criteria = goals.flatMap((g) => g.criteria);
     const doneAll = criteria.filter((c) => c.done).length;
 
@@ -105,30 +110,34 @@ export default class DocuGate extends View {
 
     const head = h_flex().items_center().gap(8).h(28)
       .child(icon("mark", t.foreground, 18))
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Goals"))
+      .children(["goals", "features"].map((name) => div().id(`tab-${name}`).h(24).px(8).flex().items_center().rounded(6)
+        .text_size(13).font_semibold().text_color(tab === name ? t.foreground : t.muted)
+        .when(tab === name, (st) => st.bg(t.selected)).hover((st) => st.text_color(t.foreground))
+        .on_click((_e, cx) => setTab(name, cx)).child(name === "goals" ? "Goals" : "Features")))
       .child(div().flex_1())
-      .when(criteria.length > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`${doneAll} of ${criteria.length}`)))
-      .when(goals.length > 1 && !!this.root && !location().on, (el) => el.child(h_flex().id("prioritise").h(24).px(6).gap(5).items_center().rounded(6)
-        .text_size(12).text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("tab.new", { name: "Prioritise goals", folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: PRIORITISE }))
-        .child(icon("sort", t.muted, 13)).child("Prioritise")))
+      .when(criteria.length > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`${doneAll}/${criteria.length}`)))
+      .when(!features && goals.length > 1 && !!this.root && !location().on, (el) => el.child(iconButton("prioritise", icon("sort", t.muted, 13),
+        () => run("tab.new", { name: "Prioritise goals", folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: PRIORITISE }))
+        .tooltip("Prioritise: Claude puts the goals in order").accessibility_label("Prioritise goals")))
       .child(iconButton("collapse", icon("chevron", t.muted), (_e, cx) => setCollapsed(true, cx)));
 
-    if (!this.goals || goals.length === 0) {
+    if (goals.length === 0) {
       const canSetUp = !!this.root && !location().on;
       return v_flex().size_full().bg(t.surface).px(12).py(8).gap(16).child(head)
         .child(v_flex().gap(6).pt(32).px(8).items_center()
           .child(image("mods/docugate/empty.svg").w(168).h(128))
           .child(div().pt(14).text_size(15).font_semibold().text_color(t.foreground)
-            .child(this.root ? "Give your agents a goal" : "No project focused"))
+            .child(!this.root ? "No project focused" : features ? "Describe your features" : "Give your agents a goal"))
           .child(div().text_size(12).text_color(t.muted).text_center()
-            .child(this.root ? "Every person and agent here works toward the same goals.md." : "Click a terminal in a project to see its goals."))
+            .child(!this.root ? `Click a terminal in a project to see its ${tab}.`
+              : features ? "What each feature is for, what it does and what is left to build, in one features.md."
+              : "Every person and agent here works toward the same goals.md."))
           .when(canSetUp, (el) => el.child(h_flex().id("set-up").mt(14).h(32).px(14).gap(6).items_center().rounded(8)
             .bg(t.solid).text_color(t.solid_foreground).text_size(13).font_semibold()
             .hover((st) => st.opacity(0.9))
-            .on_click(() => run("tab.new", { name: "Set up goals", folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: SET_UP }))
-            .child("Set up goals")))
-          .when(canSetUp, (el) => el.child(div().pt(4).text_size(11).text_color(t.dim).child("or run docugate goals init"))));
+            .on_click(() => run("tab.new", { name: `Set up ${tab}`, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: features ? SET_UP_FEATURES : SET_UP }))
+            .child(`Set up ${tab}`)))
+          .when(canSetUp, (el) => el.child(div().pt(4).text_size(11).text_color(t.dim).child(`or run docugate ${tab} init`))));
     }
 
     const count = (g) => [g.criteria.filter((c) => c.done).length, g.criteria.length];
@@ -140,6 +149,26 @@ export default class DocuGate extends View {
       h_flex().id(`${key}-c${j}`).gap(8).items_start()
         .child(div().pt(1).child(icon(c.done ? "done" : "open", c.done ? t.done : t.dim, 12)))
         .child(div().flex_1().min_w(0).text_size(12).text_color(c.done ? t.muted : t.foreground).child(text(c)))));
+
+    // Features: every feature in file order; open one for its objective, status and checklist.
+    if (features) {
+      return v_flex().id("root").size_full().bg(t.surface).px(12).py(8).gap(12).overflow_y_scrollbar()
+        .child(head)
+        .child(v_flex().gap(2).children(goals.map((g, i) => {
+          const s = state(g), [d, n] = count(g), key = `f${i}`, open = !!this.open?.[key];
+          return v_flex().gap(8).pb(open ? 8 : 0)
+            .child(h_flex().id(key).h(32).px(6).gap(8).items_center().rounded(6)
+              .hover((st) => st.bg(t.hover)).on_click(toggle(key))
+              .child(icon(s, tone(s)))
+              .child(div().flex_1().min_w(0).truncate().text_size(13)
+                .text_color(s === "done" ? t.muted : t.foreground).child(g.title))
+              .when(n > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`${d}/${n}`))))
+            .when(open, (el) => el.child(v_flex().gap(8).pl(22)
+              .when(!!g.objective, (el) => el.child(div().text_size(12).text_color(t.muted).child(g.objective)))
+              .when(!!g.status, (el) => el.child(div().text_size(11).text_color(g.status === "shipped" ? t.done : t.accent).child(g.status)))
+              .when(n > 0, (el) => el.child(criteriaList(g, key).pl(0)))));
+        })));
+    }
 
     const nowIndex = goals.findIndex((g) => state(g) !== "done");
     const now = goals[nowIndex];
