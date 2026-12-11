@@ -123,3 +123,48 @@ export const FIND_LEAKS = [
   "For each finding say how bad it is, and for real keys say to rotate them first, then remove them from history; cleaning git alone does not make a leaked key safe.",
   "Change nothing until I approve.", RULES,
 ].join(" ");
+
+// Starter files, written at once by "Create the files": the shape each parser reads, to fill in later (by hand or
+// with "Fill them in with Claude"). Short on purpose: a blank that works beats a long wait.
+export function starterFile(name, project) {
+  if (name === "goals.md") return `# Goals
+
+Mission: What ${project} is for, and who it is for, in one sentence.
+
+<!-- A goal is a "##" heading; its criteria are checkboxes that can be tested.
+     Tick one only with an "Evidence:" note. People and their agents read this at the start of every session. -->
+
+## First goal
+Owner: @you · Due: 
+
+- [ ] Something you can check is done.
+`;
+  if (name === "features.md") return `# Features
+
+<!-- One "##" per feature: its objective, what it does, and what is left. Update it in the same change as the code. -->
+
+## First feature
+Owner: @you · Status: in progress
+Objective: What it is for.
+
+### Does
+- What it does today.
+
+### Checklist
+- [ ] What is left to build.
+`;
+  return `# Design
+
+<!-- How every page looks. Every change follows it; never add a second icon set, UI kit or font. -->
+
+## Colours
+- Background, text, accent: 
+
+## Type
+- Font: 
+
+## Icons and UI library
+- Icons: 
+- UI library: 
+`;
+}

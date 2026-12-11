@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand, appHome } from "herdr";
 import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, starterFile, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
 
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
 const CHECKS = CHECK_KINDS;
@@ -123,6 +123,16 @@ export default class DocuGate extends View {
       if (this.signedIn && localStorage.getItem("tab") === "settings" && !this.ws && !this.wsBusy) this.loadWorkspace(cx);
       cx.notify();
     });
+  }
+
+  // Starter files, at once. Never overwrites: a file that exists by now is left as it is.
+  createFiles(files, cx) {
+    const root = this.root, project = root.split(/[\\/]/).pop();
+    Promise.all(files.map(async (f) => {
+      const there = await readTextFile(`${root}/${f}`).catch(() => null);
+      if (there == null) await writeTextFile(`${root}/${f}`, starterFile(f, project), null);
+    })).then(() => this.load(root, null)).then(() => { this.setupNote = null; cx.notify(); },
+      () => { this.setupNote = "Could not write the files here."; cx.notify(); });
   }
 
   // Settings: which space (in which workspace) each folder of this repo feeds, and what kind of codebase it is.
@@ -299,21 +309,29 @@ export default class DocuGate extends View {
     if (this.signedIn === false && tab !== "settings") return page(this.signIn(t));
 
     // First run: no goals.md and no features.md here. One screen sets up whichever files are picked.
-    if (local && !this.goals && !this.features) {
+    // Only in a real project (a git repo), and not once skipped there.
+    if (local && !this.goals && !this.features && this.env != null && !this.store("skip-setup")) {
       const FILES = ["goals.md", "features.md", "DESIGN.md"];
       const about = { "goals.md": "What the team and its agents work toward", "features.md": "What each feature does and what is left", "DESIGN.md": "One look: colours, type, one icon and UI library" };
       const picked = this.picked ?? (this.picked = new Set(FILES));
       return page(v_flex().gap(10).pt(16).px(4)
         .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Set up this project"))
-        .child(div().text_size(12).text_color(t.muted).child("Pick the files to create. One agent reads the code and drafts them, and writes nothing until you approve."))
+        .child(div().text_size(12).text_color(t.muted).child(`${this.root.split(/[\\/]/).pop()}: pick the files. They are made at once, with a starting shape you fill in.`))
         .children(FILES.map((f) => h_flex().id(`pick-${f}`).gap(10).p(8).items_start().rounded(8).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { picked.has(f) ? picked.delete(f) : picked.add(f); cx.notify(); })
           .child(div().pt(1).child(icon(picked.has(f) ? "done" : "open", picked.has(f) ? t.accent : t.dim)))
           .child(v_flex().gap(2).child(div().text_size(13).text_color(t.foreground).child(f)).child(div().text_size(12).text_color(t.muted).child(about[f])))))
         .child(h_flex().id("set-up").mt(6).h(32).px(14).items_center().justify_center().rounded(8)
           .bg(picked.size ? t.solid : t.raised).text_color(picked.size ? t.solid_foreground : t.dim).text_size(13).font_semibold()
-          .on_click(() => { if (picked.size) ask("Set up project", setUpFiles(FILES.filter((f) => picked.has(f)))); })
-          .child(picked.size ? `Set up ${picked.size === 1 ? [...picked][0] : `${picked.size} files`}` : "Pick a file")));
+          .on_click((_e, cx) => { if (picked.size) this.createFiles(FILES.filter((f) => picked.has(f)), cx); })
+          .child(picked.size ? `Create ${picked.size === 1 ? [...picked][0] : `${picked.size} files`}` : "Pick a file"))
+        .child(h_flex().gap(14).pt(2).justify_center()
+          .child(div().id("fill-claude").text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground))
+            .on_click(() => { if (picked.size) ask("Set up project", setUpFiles(FILES.filter((f) => picked.has(f)))); })
+            .tooltip("Claude reads the code and drafts them in plan mode. Slower, fuller.").child("Write them with Claude"))
+          .child(div().id("skip-setup").text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground))
+            .on_click((_e, cx) => { this.store("skip-setup", true); cx.notify(); }).child("Skip")))
+        .when(!!this.setupNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.setupNote))));
     }
 
     if (tab === "home") {
@@ -607,7 +625,9 @@ export default class DocuGate extends View {
         .child(div().text_size(12).text_color(t.muted).text_center().child("Browser didn't open? Copy the link and paste it into your browser."))
         .child(div().id("copy-link").h(28).px(12).flex().items_center().rounded(6).bg(t.raised).text_size(12).text_color(t.foreground)
           .hover((st) => st.opacity(0.9)).on_click((_e, cx) => { cx.write_to_clipboard(this.loginLink); this.loginCopied = true; cx.notify(); })
-          .child(this.loginCopied ? "Copied" : "Copy the link"))))
+          .child(this.loginCopied ? "Copied" : "Copy the link"))
+        .child(div().w_full().p(8).rounded(6).bg(t.background).border_1().border_color(t.border).text_size(11).text_color(t.muted)
+          .child(TextView.markdown("login-link", "`" + this.loginLink + "`").selectable(true)))))
       .when(!!this.loginNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.loginNote)))
       .child(div().text_size(11).text_color(t.dim).text_center().child("Opens your browser: GitHub or Google. Your terminals work without signing in."));
   }
