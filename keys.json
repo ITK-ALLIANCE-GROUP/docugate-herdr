@@ -1,5 +1,7 @@
 {
   "global": {
-    "alt-g": { "command": "layout.toggle", "args": { "id": "goals" } }
+    "alt-g": {
+      "command": "docugate-tabs:docu"
+    }
   }
 }

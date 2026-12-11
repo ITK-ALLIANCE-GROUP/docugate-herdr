@@ -28,3 +28,14 @@ export function parseGoals(md) {
   }
   return result;
 }
+
+const DAYS = { daily: 1, weekly: 7, monthly: 30 };
+export const DAY = 86_400_000;
+
+/** When a check is next due, as a time, or null when it is off. Exported for the test. */
+export function dueAt(every, lastRun, hour, now = Date.now()) {
+  if (!DAYS[every]) return null;
+  if (!lastRun) { const d = new Date(now); d.setHours(hour, 0, 0, 0); return d.getTime(); }
+  const d = new Date(lastRun + DAYS[every] * DAY); d.setHours(hour, 0, 0, 0);
+  return d.getTime();
+}

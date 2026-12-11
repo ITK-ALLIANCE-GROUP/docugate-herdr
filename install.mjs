@@ -53,7 +53,9 @@ let changed = false;
 for (const [section, keys] of Object.entries(ours)) {
   mine[section] ??= {};
   for (const [key, action] of Object.entries(keys)) {
-    if (!(key in mine[section])) { mine[section][key] = action; changed = true; }
+    // The old Alt+G (before Docu tabs joined the side panel) is ours to replace.
+    const old = JSON.stringify({ command: "layout.toggle", args: { id: "goals" } });
+    if (!(key in mine[section]) || JSON.stringify(mine[section][key]) === old) { mine[section][key] = action; changed = true; }
     else if (JSON.stringify(mine[section][key]) !== JSON.stringify(action))
       console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the Goals panel's ${key} was not added.`);
   }
