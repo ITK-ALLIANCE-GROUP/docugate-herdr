@@ -2,6 +2,8 @@
 // Usually started by Herdr's "DocuGate app" dialog (mods/docugate-phone). By hand: node server.mjs
 //   --set-password                    choose a new password in this terminal
 //   --password-file <f> [--name <n>]  take the password from f (then delete f), save, and exit: what the dialog uses
+//   --check                           print JSON: is the server answering, on which addresses, and what blocks a phone
+//   --node                            print the full path of this node, so Herdr can start the server without PATH
 // Lets a phone on the same network list your Herdr agents, read their screens and send them messages.
 // shortcut: LAN only, your password + session token, plain http; the internet version goes through DocuGate's server with sign-in (see goals.md).
 import http from "node:http";
@@ -44,6 +46,31 @@ function askHidden(question) {
     process.stdin.setRawMode?.(true); process.stdin.resume(); process.stdin.on("data", onData);
   });
 }
+
+if (process.argv.includes("--node")) { console.log(process.execPath); process.exit(0); }
+
+/** What a phone on this Wi-Fi would meet: the server answering locally and on each address, and a firewall on Linux. */
+export async function check() {
+  const port = Number(process.env.PORT) || 7420;
+  const hello = async (host) => {
+    try { const r = await fetch(`http://${host}:${port}/api/hello`, { signal: AbortSignal.timeout(2000) }); return (await r.json())?.app === "docugate-remote"; }
+    catch { return false; }
+  };
+  const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i.address);
+  const out = { port, running: await hello("127.0.0.1"), addresses: [], firewall: null, platform: process.platform };
+  for (const ip of ips) out.addresses.push({ ip, answers: await hello(ip), wide: !ip.startsWith("192.168.") });
+  if (process.platform === "linux") {
+    // null: not installed; "" : installed but needs root to read.
+    const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 3000 }, (e, so) => res(e?.code === "ENOENT" ? null : e ? "" : String(so))));
+    const ufw = await run("ufw", ["status"]);
+    const firewalld = await run("firewall-cmd", ["--state"]);
+    // Without root, ufw prints nothing useful; say what to run either way.
+    if (firewalld?.trim() === "running") out.firewall = { name: "firewalld", fix: `sudo firewall-cmd --add-port=${port}/tcp --permanent && sudo firewall-cmd --reload` };
+    else if (ufw === "" || /\bactive/i.test(ufw ?? "") && !/inactive/i.test(ufw)) out.firewall = { name: "ufw", fix: `sudo ufw allow ${port}/tcp`, maybe: ufw === "" };
+  }
+  return out;
+}
+if (process.argv.includes("--check")) { console.log(JSON.stringify(await check())); process.exit(0); }
 
 const passwordFile = arg("--password-file");
 if (passwordFile) {

@@ -46,7 +46,7 @@ export default class PhoneAdd extends View {
       }
       const m = await hc(["machine", "ls", "--json"]).catch(() => null);
       try { this.machines = (JSON.parse(m?.stdout ?? "{}").machines ?? []).filter((x) => !x.temporary); } catch {}
-      if (this.current) this.view = "list";
+      if (this.current) { this.view = "list"; this.diagnose(cx); }
       this.password.focus();
       cx.notify();
     });
@@ -73,12 +73,22 @@ export default class PhoneAdd extends View {
         this.state = "saved";
         this.view = "list";
         this.password.set_value("");
+        this.diagnose(cx);
       } catch (e) {
         this.state = "idle";
         this.error = /ENOENT|not found|not recognized/i.test(String(e?.message ?? e))
           ? "Node.js is needed on this PC. Install it from nodejs.org, then try again."
           : String(e?.message ?? e);
       }
+      cx.notify();
+    });
+  }
+
+  // What a phone on this Wi-Fi meets: the server answering, this PC's addresses, a Linux firewall in the way.
+  diagnose(cx) {
+    cx.spawn(async (cx) => {
+      const r = await exec("node", [SERVER(), "--check"], { timeout: 15000 }).catch(() => null);
+      try { this.health = JSON.parse(r?.stdout ?? ""); } catch { this.health = null; }
       cx.notify();
     });
   }
@@ -99,6 +109,24 @@ export default class PhoneAdd extends View {
         .child(div().truncate().text_size(13).text_color(t.foreground).child(name))
         .child(div().truncate().text_size(11.5).text_color(t.dim).child(sub)))
       .child(right ?? div());
+  }
+
+  helpPhone(t) {
+    const h = this.health;
+    const ips = h.addresses.map((a) => a.ip);
+    const line = (text) => div().text_size(12).line_height("18px").text_color(t.muted).child(text);
+    const box = v_flex().gap(6).p(12).rounded(8).bg(t.background).border_1().border_color(t.border)
+      .child(div().text_size(12.5).font_medium().child("Phone can't find this PC?"));
+    if (!h.running) return box.child(line("The phone server is not running.")).child(h_flex().child(this.button(t, "dp-start", "Start it", (_e, cx) => {
+      cx.spawn(async (cx) => { await startPhone().catch(() => null); this.diagnose(cx); });
+    })));
+    if (!ips.length) return box.child(line("This PC is not on a network. Join the same Wi-Fi as your phone."));
+    box.child(line(`In the app, tap Type the address and enter ${ips.map((ip) => `${ip}`).join(" or ")}.`));
+    if (h.firewall) box.child(line(`${h.firewall.maybe ? "If a firewall is on, it" : "The firewall (" + h.firewall.name + ")"} blocks the phone. Run this in a terminal:`))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).p(6).rounded(6).bg(t.raised).text_size(11.5).font_family("monospace").child(h.firewall.fix))
+        .child(this.button(t, "dp-copy", this.copied ? "Copied" : "Copy", (_e, cx) => { cx.write_to_clipboard(h.firewall.fix); this.copied = true; cx.notify(); })));
+    return box.child(line("Some Wi-Fi (guest or office networks) keeps devices apart: then use a home network or your phone's hotspot."));
   }
 
   button(t, id, label, onClick, solid) {
@@ -125,6 +153,7 @@ export default class PhoneAdd extends View {
           .child(this.row(t, "dp-this", this.current, this.state === "saved" ? "Saved. Your phone can see it in the DocuGate app" : "This PC · your phone can see it in the DocuGate app",
             this.button(t, "dp-change", "Change", (_e, cx) => { this.view = "form"; this.state = "idle"; this.password.focus(); cx.notify(); })))
           .children(this.machines.map((m) => this.row(t, `dp-m-${m.name}`, m.name, `Over ssh · ${m.target ?? m.host ?? ""}`))))
+        .when(Boolean(this.health), (el) => el.child(this.helpPhone(t)))
         .child(h_flex().justify_end()
           .child(this.button(t, "dp-add", "Add machine", () => { this.close(); run("mod.open", { name: "machine-add" }); }, true)));
     }
