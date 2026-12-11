@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand } from "herdr";
-import { parseGoals, parseChecks, renderChecks, parseIdeas, dueAt, DAY } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS } from "./prompt.js";
+import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
 
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
 const CHECKS = CHECK_KINDS;
@@ -136,6 +136,23 @@ export default class DocuGate extends View {
     let ideas;
     [this.goals, this.features, this.checksText, ideas] = await Promise.all([read("goals.md"), read("features.md"), raw("checks.md"), raw("ideas.md")]);
     this.ideas = ideas == null ? null : parseIdeas(ideas);
+    this.env = await this.scanEnv(root, on);
+  }
+
+  // .env files by git state. Reads names only, never a file's contents. --directory keeps git out of node_modules.
+  async scanEnv(root, on) {
+    if (!root) return null;
+    const git = async (...args) => { try { const r = await exec("git", args, { cwd: root, on, timeout: 5000 }); return r.code === 0 ? r.stdout : null; } catch { return null; } };
+    const spec = ":(glob)**/.env*";
+    const [tracked, open, ignored] = await Promise.all([
+      git("ls-files", "-c", "--", spec), git("ls-files", "-o", "--exclude-standard", "--", spec),
+      git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "--", spec)]);
+    if (tracked == null) return null; // not a git repo
+    const found = envFiles({ tracked, open: open ?? "", ignored: ignored ?? "" });
+    const history = [];
+    for (const f of found.filter((f) => f.state !== "tracked"))
+      if ((await git("log", "--all", "--format=%h", "-1", "--", f.path))?.trim()) history.push(f.path);
+    return envFiles({ tracked, open: open ?? "", ignored: ignored ?? "", history });
   }
 
   async close() { this.watch?.cancel(); }
@@ -156,7 +173,7 @@ export default class DocuGate extends View {
     const buttons = (list) => !local ? null : h_flex().gap(6).flex_wrap().children(list.map(([key, label, task]) => button(key, label, () => ask(label, task))));
 
     // A home list of sections; each opens full-panel with a back arrow. New sections are new rows, not narrower tabs.
-    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"], ["ideas", "Ideas"]];
+    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"], ["ideas", "Ideas"], ["leaks", "Leak alarms"]];
     const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
     const overdue = CHECKS.filter((c) => { const d = dueAt(this.every(c), this.lastRun(c), this.hour()); return d != null && Date.now() >= d; });
@@ -193,22 +210,28 @@ export default class DocuGate extends View {
     if (tab === "home") {
       const left = (file) => (file?.goals ?? []).flatMap((g) => g.criteria).filter((c) => !c.done).length;
       const nowGoal = this.goals?.goals.find((g) => g.criteria.some((c) => !c.done));
+      const exposed = (this.env ?? []).filter((f) => f.state !== "ignored" || f.history).length;
+      const warn = (key) => (key === "quality" && overdue.length > 0) || (key === "leaks" && exposed > 0);
+      const leakSummary = (env) => env == null ? "Not a git repo" : !env.length ? "No .env files found"
+        : exposed ? `${exposed} .env file${exposed > 1 ? "s" : ""} exposed` : `${env.length} .env file${env.length > 1 ? "s" : ""}, all ignored by git`;
       const about = {
         goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
         features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
         quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
+        leaks: leakSummary(this.env),
         ideas: !this.ideas ? "Not set up" : this.ideas.ranked.length ? `${this.ideas.ranked.length} ranked · top: ${this.ideas.ranked[0].idea}` : "No ideas yet",
       };
       return page(v_flex().gap(2).children(SECTIONS.map(([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
         .hover((st) => st.bg(t.hover)).on_click((_e, cx) => setTab(key, cx))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().text_size(13).font_semibold().text_color(t.foreground).child(label))
-          .child(div().truncate().text_size(12).text_color(key === "quality" && overdue.length ? t.accent : t.muted).child(about[key])))
-        .when(key === "quality" && overdue.length > 0, (el) => el.child(div().size(6).rounded(3).bg(t.accent)))
+          .child(div().truncate().text_size(12).text_color(warn(key) ? t.accent : t.muted).child(about[key])))
+        .when(warn(key), (el) => el.child(div().size(6).rounded(3).bg(t.accent)))
         .child(icon("chevron", t.dim, 12)))));
     }
 
     if (tab === "quality") return page(this.quality(t, icon, buttons, overdue));
+    if (tab === "leaks") return page(buttons([["find-leaks", "Find leaked keys", FIND_LEAKS]]), this.leaksView(t, icon));
     if (tab === "ideas") return page(buttons([["add-idea", "Add an idea", ADD_IDEA], ["audit-ideas", "Audit ideas", AUDIT_IDEAS]]), this.ideasView(t, icon));
 
     const features = tab === "features";
@@ -351,6 +374,31 @@ export default class DocuGate extends View {
               .cursor_text().child(Input.new(this.adding).h_full().text_size(12).text_color(t.foreground))))
             .child(div().text_size(11).text_color(t.dim).child("Saved in checks.md, so your team and its agents check the same things.")));
       }));
+  }
+
+  // Leak alarms: what is exposed now (.env files by git state), and the alarm keys to come. Never shows a value.
+  leaksView(t, icon) {
+    const say = { tracked: "In git: everyone with the repo has these keys. Rotate them.",
+      open: "Not in .gitignore: one git add away from being committed.", ignored: "Ignored by git." };
+    const env = this.env;
+    return v_flex().gap(14)
+      .child(v_flex().gap(6)
+        .child(div().text_size(12).font_semibold().text_color(t.muted).child(".env files"))
+        .when(env == null, (el) => el.child(div().text_size(12).text_color(t.muted).child("This folder is not a git repo, so nothing was checked.")))
+        .when(env != null && !env.length, (el) => el.child(div().text_size(12).text_color(t.muted).child("No .env files found (templates like .env.example are left out).")))
+        .children((env ?? []).map((f, i) => {
+          const bad = f.state !== "ignored" || f.history;
+          return h_flex().id(`env${i}`).gap(10).items_start().px(6).py(6)
+            .child(div().pt(1).child(icon(bad ? "open" : "done", bad ? t.accent : t.muted, 12)))
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(div().text_size(13).text_color(t.foreground).truncate().child(f.path))
+              .child(div().text_size(12).text_color(bad ? t.accent : t.muted).child(say[f.state]))
+              .when(f.history, (el) => el.child(div().text_size(12).text_color(t.accent).child("It was committed before, so old commits still hold its keys. Rotate them."))));
+        })))
+      .child(v_flex().gap(6).p(12).rounded(8).bg(t.background)
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Alarm keys: coming soon"))
+        .child(div().text_size(12).text_color(t.muted).child("A fake key you put beside your real ones. Nobody should ever use it, so the first time someone does, DocuGate tells you your keys leaked, and which file they came from."))
+        .child(div().text_size(12).text_color(t.muted).child("Not set up yet: nothing here watches your keys today. This list only shows what is already exposed.")));
   }
 
   // Ideas: ideas.md's ranked table, best first; open one for why and its next step. Dropped ones fold away.

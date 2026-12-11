@@ -114,3 +114,12 @@ export const AUDIT_IDEAS = [
   "Say which one or two should become goals now, and which should move to Dropped, each with one line on why.",
   "Show me the new table, then edit ideas.md once I approve. Change nothing else.", RULES,
 ].join(" ");
+
+// Leak alarms: find secrets that are already exposed. Reports only; never prints a secret's value.
+export const FIND_LEAKS = [
+  "Look for secrets this project has already exposed. Never print a secret's value: name the file, line and kind of key, and at most its last 4 characters.",
+  "Check: .env and other config files tracked in git or not covered by .gitignore; keys, tokens, passwords and connection strings written in code, docs, tests or CI files;",
+  "secrets in git history (`git log -p` for the usual key patterns, or gitleaks or trufflehog if installed); and files a build or deploy would publish.",
+  "For each finding say how bad it is, and for real keys say to rotate them first, then remove them from history; cleaning git alone does not make a leaked key safe.",
+  "Change nothing until I approve.", RULES,
+].join(" ");

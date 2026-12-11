@@ -73,3 +73,16 @@ export function parseIdeas(text) {
   }
   return out;
 }
+
+/** .env files from three `git ls-files` lists. Templates (.env.example ...), folders and node_modules are left out.
+ *  state: "tracked" (in git: everyone with the repo has it), "open" (not ignored: one `git add .` from being
+ *  committed), "ignored" (fine). history: paths that were committed before, so they sit in old commits. */
+export function envFiles({ tracked = "", open = "", ignored = "", history = [] }) {
+  const lines = (s) => String(s).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.endsWith("/") && !/(^|\/)node_modules\//.test(l));
+  const isEnv = (p) => /(^|\/)\.env([.\w-]*)$/i.test(p) && !/\.(example|sample|template|dist|defaults?)$/i.test(p);
+  const out = new Map();
+  for (const [list, state] of [[ignored, "ignored"], [open, "open"], [tracked, "tracked"]])
+    for (const p of lines(list)) if (isEnv(p)) out.set(p, { path: p, state, history: history.includes(p) });
+  const rank = { tracked: 0, open: 1, ignored: 2 };
+  return [...out.values()].sort((a, b) => rank[a.state] - rank[b.state] || a.path.localeCompare(b.path));
+}

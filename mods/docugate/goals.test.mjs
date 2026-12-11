@@ -32,3 +32,14 @@ console.log('schedule ok')
   assert.deepEqual(i.dropped, [{ idea: 'Bundling repos', why: 'licences differ' }])
   console.log('ideas ok')
 }
+{
+  const { envFiles } = await import('./goals.js')
+  const f = envFiles({ tracked: '.env.example\napi/.env\n', open: 'web/.env.local\n', ignored: '.env\nnode_modules/\npkg/node_modules/x/.env\n', history: ['.env'] })
+  assert.deepEqual(f, [
+    { path: 'api/.env', state: 'tracked', history: false },
+    { path: 'web/.env.local', state: 'open', history: false },
+    { path: '.env', state: 'ignored', history: true },
+  ])
+  assert.deepEqual(envFiles({}), [])
+  console.log('env ok')
+}

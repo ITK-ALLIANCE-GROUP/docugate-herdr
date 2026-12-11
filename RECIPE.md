@@ -10,7 +10,7 @@ answer your agents from your phone.
 ![DocuGate](preview.png)
 
 **This pack runs programs.** The panel runs `git rev-parse --show-toplevel` in the focused
-terminal's folder to find the project and reads `goals.md`, `features.md`, `checks.md` and `ideas.md` there.
+terminal's folder to find the project and reads `goals.md`, `features.md`, `checks.md` and `ideas.md` there, and lists the names of `.env` files with `git ls-files` (it never reads a .env file).
 Its buttons open a new tab running `claude --permission-mode plan`. Adding or removing an item in a
 Code quality check writes `checks.md` at the project root; it writes no other file. It does not
 reach the network itself.
@@ -56,6 +56,9 @@ answer, send messages and photos, and open or close agents. To stop it, run
     "When checks run": Off/Daily/Weekly/Monthly per check and the reminder hour.
   - **Ideas:** Add an idea, Audit ideas; ideas.md's ranked table (rank, idea, fit, effort), each
     opening to why and its next step; dropped ideas fold away.
+  - **Leak alarms:** Find leaked keys; every `.env` file (templates left out) with its state: in git,
+    not in .gitignore, or ignored, and whether it was committed before. Alarm keys are marked
+    "coming soon"; nothing watches keys yet.
   - First run (no goals.md and no features.md): "Set up this project", pick goals.md,
     features.md and DESIGN.md, one button.
 
