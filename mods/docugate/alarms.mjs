@@ -6,6 +6,7 @@
 //   me <saveDir>                  -> { user: { name, login, email, plan } }, and the GitHub picture saved as <saveDir>/avatar.png
 //   logout                        -> forgets the token on this computer
 //   latest                        -> { version } of the pack on GitHub, to offer an update
+//   update                        -> installs the pack from GitHub over this one (only its own files)
 //   workspace <root>              -> this repo, its folders, the spaces you can link (by workspace), and what is linked
 //   connect <root> <path> <type> <spaceId|none> -> links one folder (a codebase) to a space, saves its project token
 //   list                          -> { alarms, mail }
@@ -15,7 +16,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -157,6 +158,13 @@ export async function main([action, ...args]) {
     const res = await fetch("https://raw.githubusercontent.com/ITK-ALLIANCE-GROUP/docugate-herdr/main/mods/docugate/VERSION", { signal: AbortSignal.timeout(10000) }).catch(() => null);
     const v = res?.ok ? (await res.text()).trim() : "";
     return /^\d+\.\d+\.\d+$/.test(v) ? { version: v } : { error: "unknown" };
+  }
+  if (action === "update") {
+    // npx is a .cmd on Windows, which needs a shell; the arguments are fixed, nothing from outside goes in.
+    const cmd = "npx -y github:ITK-ALLIANCE-GROUP/docugate-herdr --update";
+    const r = process.platform === "win32" ? spawnSync(cmd, { shell: true, encoding: "utf8", timeout: 240000 })
+      : spawnSync("npx", cmd.split(" ").slice(1), { encoding: "utf8", timeout: 240000 });
+    return r.status === 0 ? { ok: true } : { error: "update_failed", detail: String(r.stderr || r.stdout || "").slice(-300) };
   }
   if (action === "logout") { rmSync(CREDS, { force: true }); return { ok: true }; }
   if (action === "me") {

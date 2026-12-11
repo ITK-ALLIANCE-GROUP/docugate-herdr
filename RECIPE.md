@@ -40,7 +40,9 @@ Wi-Fi you trust. Needs Node.js 20 or newer.
 Install: `node install.mjs` (copies the files, adds Alt+G if free, switches to the layout).
 Update: `node install.mjs --update`, or `npx -y github:ITK-ALLIANCE-GROUP/docugate-herdr --update`.
 Once a day Docu tabs reads `mods/docugate/VERSION` from this repo on GitHub; when it is newer than
-yours, the home list shows "DocuGate x.y.z is out" with **Update**, which runs that npx command in a tab.
+yours, it updates by itself (Settings → Updates → Update automatically, on by default), or the home list
+and Settings show "x.y.z is out" with **Update**. Either runs that npx command in the background
+(`alarms.mjs update`), replacing only the pack's own files. Settings opens signed out too.
 
 ## Your phone
 

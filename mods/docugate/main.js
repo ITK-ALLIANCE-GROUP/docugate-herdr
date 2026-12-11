@@ -95,14 +95,23 @@ export default class DocuGate extends View {
     this.updateChecked = true; localStorage.setItem("update-checked", String(Date.now()));
     Promise.all([readTextFile(`${appHome()}/mods/docugate/VERSION`).catch(() => null), this.alarms("latest")]).then(([mine, r]) => {
       const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+      this.version = mine?.trim() ?? null; this.latest = r.version ?? null;
       this.update = r.version && mine && newer(r.version, mine.trim()) ? r.version : null;
+      // Update automatically is on unless switched off in Settings.
+      if (this.update && localStorage.getItem("auto-update") !== "off") this.runUpdate(cx);
       cx.notify();
     });
   }
 
-  runUpdate() {
-    run("tab.new", { name: "Update DocuGate", argv: ["npx", "-y", "github:ITK-ALLIANCE-GROUP/docugate-herdr", "--update"] });
-    this.update = null;
+  runUpdate(cx) {
+    if (this.updating) return;
+    this.updating = true; this.updateNote = null; cx.notify();
+    this.alarms("update").then((r) => {
+      this.updating = false;
+      this.updateNote = r.ok ? `Updated to ${this.update}. Restart Herdr if anything looks unchanged.` : "The update failed. Try again from Settings.";
+      if (r.ok) { this.version = this.update; this.update = null; }
+      cx.notify();
+    });
   }
 
   refreshAlarms(cx) {
@@ -287,7 +296,7 @@ export default class DocuGate extends View {
     const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 
     // No DocuGate account on this computer: the sign-in card, nothing else. Unknown (still checking) shows the panel.
-    if (this.signedIn === false) return page(this.signIn(t));
+    if (this.signedIn === false && tab !== "settings") return page(this.signIn(t));
 
     // First run: no goals.md and no features.md here. One screen sets up whichever files are picked.
     if (local && !this.goals && !this.features) {
@@ -339,7 +348,7 @@ export default class DocuGate extends View {
             .child(div().text_size(13).font_semibold().text_color(t.foreground).child(`DocuGate ${this.update} is out`))
             .child(div().text_size(12).text_color(t.muted).child("Updates replace only DocuGate's own files.")))
           .child(div().id("update").h(28).px(12).flex().items_center().rounded(6).bg(t.solid).text_color(t.solid_foreground).text_size(12).font_semibold()
-            .hover((st) => st.opacity(0.9)).on_click((_e, cx) => { this.runUpdate(); cx.notify(); }).child("Update"))))
+            .hover((st) => st.opacity(0.9)).on_click((_e, cx) => this.runUpdate(cx)).child(this.updating ? "Updating..." : "Update"))))
         .child(group("This project")).children(SECTIONS.filter(([k]) => !KIT[k]).map(row))
         .child(group("Agent kit")).children(SECTIONS.filter(([k]) => KIT[k]).map(row)));
     }
@@ -512,7 +521,26 @@ export default class DocuGate extends View {
       .child(h_flex().gap(6)
         .child(button("p-dash", "Open the dashboard", () => { this.alarms("open", "/dashboard"); }))
         .child(button("p-out", "Sign out", (_e, cx) => { this.alarms("logout").then(() => { localStorage.setItem("tab", "home"); return this.refreshAlarms(cx); }); })));
-    const out = v_flex().gap(10).child(label("ACCOUNT")).child(account);
+    const auto = localStorage.getItem("auto-update") !== "off";
+    const updates = v_flex().gap(8).p(12).rounded(10).bg(t.background)
+      .child(h_flex().gap(8).items_center()
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().text_size(13).text_color(t.foreground).child(`DocuGate ${this.version ?? ""}`.trim()))
+          .child(div().text_size(12).text_color(this.update ? t.accent : t.muted).child(this.updating ? "Updating..." : this.update ? `${this.update} is out` : this.latest ? "Up to date" : "Checked once a day")))
+        .child(button("upd-now", this.update ? "Update" : "Check now", (_e, cx) => {
+          if (this.update) return this.runUpdate(cx);
+          localStorage.setItem("update-checked", "0"); this.updateChecked = false; this.checkUpdate(cx);
+        })))
+      .child(h_flex().id("auto-upd").gap(8).items_center().cursor_pointer()
+        .on_click((_e, cx) => { localStorage.setItem("auto-update", auto ? "off" : "on"); cx.notify(); })
+        .child(svg(`mods/docugate/${auto ? "done" : "open"}.svg`).size(14).text_color(auto ? t.accent : t.dim))
+        .child(div().text_size(12).text_color(t.foreground).child("Update automatically")))
+      .when(!!this.updateNote, (el) => el.child(div().text_size(12).text_color(t.muted).child(this.updateNote)));
+    const signedOut = v_flex().gap(8).p(12).rounded(10).bg(t.background)
+      .child(div().text_size(13).text_color(t.foreground).child("Not signed in"))
+      .child(h_flex().child(button("p-in", this.loggingIn ? "Finish in your browser..." : "Sign in", (_e, cx) => this.startLogin(cx))));
+    const out = v_flex().gap(10).child(label("ACCOUNT")).child(this.signedIn === false ? signedOut : account).child(label("UPDATES")).child(updates);
+    if (this.signedIn === false) return out;
     if (!this.root || location().on) return out.child(div().text_size(12).text_color(t.muted).child("Focus a terminal in a project on this computer to set up its spaces."));
     if (!ws) return out.child(div().text_size(12).text_color(t.muted).child(this.wsBusy ? "Loading your workspaces..." : "Could not load your workspaces."));
     if (ws.error) return out.child(div().text_size(12).text_color(t.accent).child(`Could not load your workspaces (${ws.error}).`));
