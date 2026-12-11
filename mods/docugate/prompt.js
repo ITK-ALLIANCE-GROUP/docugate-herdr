@@ -76,3 +76,26 @@ export const DAILY_CHECK = [
   "Look for: keys or passwords, debug leftovers (console.log, print, debugger), new TODOs, new dependencies, and anything that breaks DESIGN.md.",
   "Then say which open item in goals.md today's work moved forward, and what is left for tomorrow.", RULES,
 ].join(" ");
+
+// Code quality: each check is an intro plus a list of what it looks for. The lists live in checks.md
+// at the project root (shared with the team and its agents); these are the starting lists.
+export const CHECK_KINDS = [
+  { id: "daily", label: "Daily check", every: "daily", about: "Today's changes, before they pile up",
+    intro: "Check today's work in this project. Run `git log --since=midnight --stat` and `git status`, then read what changed.",
+    items: ["Keys, passwords or tokens in the changes", "Debug leftovers: console.log, print, debugger", "New TODOs and FIXMEs", "New dependencies, and why they were added", "Anything that breaks a rule in DESIGN.md"],
+    outro: "Then say which open item in goals.md today's work moved forward, and what is left for tomorrow." },
+  { id: "weekly", label: "Weekly review", every: "weekly", about: "Do the features still fit together",
+    intro: "Do the weekly review of this project. Read features.md (and goals.md) first, then the code.",
+    items: ["Features with no code, and code that belongs to no feature", "Features that overlap and could be one", "Checklist items ticked without an Evidence note", "Dead code and unused exports", "Places that break a rule in DESIGN.md or AGENTS.md"],
+    outro: "Give the five findings that matter most, each with file and line and a proposed fix." },
+  { id: "audit", label: "Security audit", every: "monthly", about: "Secrets, access checks, injection",
+    intro: "Do a security review of this project. Read features.md first if it exists (each feature's Security notes), then goals.md. Run `npx docugate audit` for known vulnerable dependencies and `npx docugate skills check .` for agent skills in the repo.",
+    items: ["Secrets in the repo or its history", "Missing auth or access checks on routes", "Injection: SQL, shell, HTML", "Unsafe file or URL handling", "Sensitive files tracked in git: keys, invoices, exports"],
+    outro: "Report findings ranked by severity with file and line, and a fix for each." },
+  { id: "prelaunch", label: "Pre-launch check", every: "off", about: "A go/no-go list before you ship",
+    intro: "Do a pre-launch check of this project. Read goals.md and features.md first if they exist: list every open criterion or checklist item that blocks a launch.",
+    items: ["The build and tests pass", "Environment variables and secrets are documented and not committed", "Errors are handled where users would see them", "A README tells a newcomer how to run it", "The licence is present", "`npx docugate audit` has no high or critical findings"],
+    outro: "Give me a go/no-go list: blockers first, then nice-to-haves." },
+];
+
+export const checkPrompt = (kind, items) => [kind.intro, `Check for:\n${items.map((i) => `- ${i}`).join("\n")}`, kind.outro, RULES].join("\n\n");

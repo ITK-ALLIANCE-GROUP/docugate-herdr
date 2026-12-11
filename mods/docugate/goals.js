@@ -39,3 +39,21 @@ export function dueAt(every, lastRun, hour, now = Date.now()) {
   const d = new Date(lastRun + DAYS[every] * DAY); d.setHours(hour, 0, 0, 0);
   return d.getTime();
 }
+
+/** checks.md: "## <check name>" then one "- " line per thing it looks for. */
+export function parseChecks(text) {
+  const out = {};
+  let current = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const h = /^##\s+(.+?)\s*$/.exec(line);
+    if (h) { current = h[1]; out[current] = []; continue; }
+    const item = /^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+?)\s*$/.exec(line);
+    if (item && current) out[current].push(item[1]);
+  }
+  return out;
+}
+
+export function renderChecks(lists) {
+  return "# Checks\n\n<!-- What each Code quality check in Docu tabs looks for. Add a line to check one more thing. -->\n\n" +
+    Object.entries(lists).map(([name, items]) => `## ${name}\n${items.map((i) => `- ${i}`).join("\n")}\n`).join("\n");
+}

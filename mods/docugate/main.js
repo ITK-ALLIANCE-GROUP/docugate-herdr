@@ -1,15 +1,11 @@
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { spaces, focused, exec, readTextFile, watchFolder, theme, checking, run, notify, nextCommand } from "herdr";
-import { parseGoals, dueAt, DAY } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES, SECURITY_AUDIT, PRELAUNCH, WRITE_DOCS, CHECK_IDEA, WEEKLY_REVIEW, DAILY_CHECK, setUpFiles } from "./prompt.js";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand } from "herdr";
+import { parseGoals, parseChecks, renderChecks, dueAt, DAY } from "./goals.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles } from "./prompt.js";
 
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
-const CHECKS = [
-  { id: "daily", label: "Daily check", task: DAILY_CHECK, every: "daily" },
-  { id: "weekly", label: "Weekly review", task: WEEKLY_REVIEW, every: "weekly" },
-  { id: "audit", label: "Security audit", task: SECURITY_AUDIT, every: "monthly" },
-];
+const CHECKS = CHECK_KINDS;
 const PERIODS = ["off", "daily", "weekly", "monthly"];
 const today = () => new Date().toDateString();
 
@@ -27,6 +23,9 @@ export default class DocuGate extends View {
     this.goals = null; // parsed goals.md, or null when there is none
     this.features = null; // parsed features.md, the same way
     this.watch = null;
+    this.checksText = null; // checks.md as read, or null when the project has none
+    this.adding = InputState.new({ placeholder: "Add something to check, then Enter" });
+    this.adding.on("submit", (_e, cx) => { this.addItem(this.adding.value()).then(() => cx.notify()); });
     this.follow(cx);
     if (checking()) return;
     // Cheap: only compares the focused folder; exec runs when it changes.
@@ -54,10 +53,28 @@ export default class DocuGate extends View {
   lastRun(check) { return Number(this.store(`last-${check.id}`)) || 0; }
   hour() { return Number(localStorage.getItem("hour") ?? 17); }
 
+  // What a check looks for: its list in checks.md, else the starting list.
+  items(check) { return parseChecks(this.checksText ?? "")[check.label] ?? check.items; }
+
+  async saveItems(check, items) {
+    const lists = Object.fromEntries(CHECKS.map((c) => [c.label, this.items(c)]));
+    const extra = parseChecks(this.checksText ?? ""); // checks someone added by hand stay
+    const text = renderChecks({ ...extra, ...lists, [check.label]: items });
+    try { await writeTextFile(`${this.root}/checks.md`, text, this.checksText); this.checksText = text; }
+    catch { this.note = "checks.md changed on disk; try again."; }
+  }
+
+  async addItem(value) {
+    const check = CHECKS.find((c) => c.id === this.openCheck), item = value.trim();
+    if (!check || !item || !this.root || location().on) return;
+    this.adding.set_value("");
+    await this.saveItems(check, [...this.items(check), item]);
+  }
+
   runCheck(check) {
     if (!this.root) return;
     this.store(`last-${check.id}`, Date.now());
-    run("tab.new", { name: check.label, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: check.task });
+    run("tab.new", { name: check.label, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: checkPrompt(check, this.items(check)) });
   }
 
   // One notification a day per overdue check; clicking it opens the agent. It never starts one by itself.
@@ -99,7 +116,7 @@ export default class DocuGate extends View {
         let paths;
         try { paths = await w; } catch { return; }
         if (this.key !== key) return;
-        if (paths.some((p) => /(goals|features)\.md$/i.test(p) || norm(p) === norm(root))) {
+        if (paths.some((p) => /(goals|features|checks)\.md$/i.test(p) || norm(p) === norm(root))) {
           await this.load(root, on);
           cx.notify();
         }
@@ -115,7 +132,8 @@ export default class DocuGate extends View {
         return text == null ? null : parseGoals(text);
       } catch { return null; }
     };
-    [this.goals, this.features] = await Promise.all([read("goals.md"), read("features.md")]);
+    const raw = async (name) => { if (!root) return null; try { return await readTextFile(`${root}/${name}`, { on }); } catch { return null; } };
+    [this.goals, this.features, this.checksText] = await Promise.all([read("goals.md"), read("features.md"), raw("checks.md")]);
   }
 
   async close() { this.watch?.cancel(); }
@@ -145,9 +163,11 @@ export default class DocuGate extends View {
     const head = h_flex().items_center().gap(6).h(28)
       .child(tab === "home"
         ? div().pr(2).child(icon("mark", t.foreground, 18))
-        : iconButton("home", icon("back", t.muted), (_e, cx) => setTab("home", cx)).tooltip("All sections"))
-      .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(title ?? "Docu tabs"))
-      .child(iconButton("collapse", icon("chevron", t.muted), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
+        : iconButton("home", icon("back", t.muted), (_e, cx) => { if (tab === "quality" && this.qualitySettings) this.qualitySettings = false; else setTab("home", cx); cx.notify(); }).tooltip("Back"))
+      .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(tab === "quality" && this.qualitySettings ? "When checks run" : title ?? "Docu tabs"))
+      .when(tab === "quality", (el) => el.child(iconButton("settings", icon("cog", this.qualitySettings ? t.foreground : t.muted, 14),
+        (_e, cx) => { this.qualitySettings = !this.qualitySettings; cx.notify(); }).tooltip("When checks run")))
+      .child(iconButton("collapse", icon("sidebar", t.muted, 14), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
     const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 
     // First run: no goals.md and no features.md here. One screen sets up whichever files are picked.
@@ -284,35 +304,63 @@ export default class DocuGate extends View {
       showDone ? v_flex().gap(2).children(done.map(row)) : null);
   }
 
-  // Code quality: the checks, each with when it should run; the daily reminder is the Daily check.
+  // Code quality: each check, what it looks for, when it last ran, and Run. The schedule is behind the cog.
   quality(t, icon, buttons, overdue) {
-    const when = (ms) => { if (!ms) return "never run"; const days = Math.floor((Date.now() - ms) / DAY); return days === 0 ? "ran today" : days === 1 ? "ran yesterday" : `ran ${days} days ago`; };
+    const ago = (ms) => { if (!ms) return "Never run"; const d = Math.floor((Date.now() - ms) / DAY); return d === 0 ? "Ran today" : d === 1 ? "Ran yesterday" : `Ran ${d} days ago`; };
+    const next = (c) => {
+      const due = dueAt(this.every(c), this.lastRun(c), this.hour());
+      if (due == null) return "run it when you need it";
+      if (due <= Date.now()) return "due now";
+      const at = `${String(this.hour()).padStart(2, "0")}:00`;
+      const days = Math.round((new Date(due).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY);
+      return days === 0 ? `due today at ${at}` : days === 1 ? `due tomorrow at ${at}` : `due in ${days} days`;
+    };
+    const local = !!this.root && !location().on;
+    if (this.qualitySettings) return this.schedule(t);
+    return v_flex().gap(8)
+      .when(!!this.note, (el) => el.child(div().text_size(12).text_color(t.error ?? t.accent).child(this.note)))
+      .children(CHECKS.map((c) => {
+        const late = overdue.includes(c), open = this.openCheck === c.id, items = this.items(c);
+        return v_flex().gap(10).p(12).rounded(8).bg(t.background)
+          .child(h_flex().id(`chk-${c.id}`).gap(8).items_center().on_click((_e, cx) => { this.openCheck = open ? null : c.id; this.note = null; cx.notify(); })
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(h_flex().gap(6).items_center()
+                .child(div().text_size(13).font_semibold().text_color(t.foreground).child(c.label))
+                .when(late, (el) => el.child(div().size(6).rounded(3).bg(t.accent))))
+              .child(div().text_size(12).text_color(late ? t.accent : t.muted).child(`${ago(this.lastRun(c))} · ${next(c)}`)))
+            .when(local, (el) => el.child(div().id(`run-${c.id}`).h(26).px(10).flex().items_center().rounded(6)
+              .bg(late ? t.solid : t.raised).text_color(late ? t.solid_foreground : t.foreground).text_size(12)
+              .hover((s) => s.opacity(0.9)).on_click((_e, cx) => { cx.stop_propagation(); this.runCheck(c); cx.notify(); })
+              .tooltip("Opens Claude in plan mode: it reports first and changes nothing until you approve").child("Run"))))
+          .child(div().text_size(12).text_color(t.muted).child(open ? `Looks for (${items.length}):` : `${c.about} · ${items.length} things it looks for`))
+          .when(open, (el) => el
+            .child(v_flex().gap(6).children(items.map((item, j) => h_flex().id(`${c.id}-i${j}`).gap(8).items_start()
+              .child(div().pt(1).child(icon("open", t.dim, 12)))
+              .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(item))
+              .when(local, (el) => el.child(div().id(`${c.id}-x${j}`).px(4).text_size(12).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+                .on_click((_e, cx) => { this.saveItems(c, items.filter((_, k) => k !== j)).then(() => cx.notify()); }).tooltip("Stop checking this").child("×"))))))
+            .when(local, (el) => el.child(div().id(`add-${c.id}`).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(t.border)
+              .cursor_text().child(Input.new(this.adding).h_full().text_size(12).text_color(t.foreground))))
+            .child(div().text_size(11).text_color(t.dim).child("Saved in checks.md, so your team and its agents check the same things.")));
+      }));
+  }
+
+  // Behind the cog: how often each check is due, and when the reminder comes.
+  schedule(t) {
     const chip = (key, label, on, onClick) => div().id(key).h(22).px(7).flex().items_center().rounded(5).text_size(11)
       .text_color(on ? t.foreground : t.muted).when(on, (s) => s.bg(t.selected)).hover((s) => s.text_color(t.foreground)).on_click(onClick).child(label);
     const hour = this.hour();
     const setHour = (h, cx) => { localStorage.setItem("hour", String((h + 24) % 24)); cx.notify(); };
     return v_flex().gap(14)
-      .child(buttons([["audit", "Security audit", SECURITY_AUDIT], ["prelaunch", "Pre-launch check", PRELAUNCH]]))
-      .child(v_flex().gap(4)
-        .child(div().text_size(12).font_semibold().text_color(t.muted).child("Schedule"))
-        .children(CHECKS.map((c) => {
-          const every = this.every(c), late = overdue.includes(c);
-          return v_flex().gap(6).p(10).rounded(8).bg(t.background)
-            .child(h_flex().gap(8).items_center()
-              .when(late, (el) => el.child(div().size(6).rounded(3).bg(t.accent)))
-              .child(div().flex_1().text_size(13).text_color(t.foreground).child(c.label))
-              .child(div().text_size(11).text_color(late ? t.accent : t.muted).child(late ? "due" : when(this.lastRun(c))))
-              .child(div().id(`run-${c.id}`).h(22).px(8).flex().items_center().rounded(5).border_1().border_color(t.border)
-                .text_size(11).text_color(t.foreground).hover((s) => s.bg(t.hover))
-                .on_click((_e, cx) => { this.runCheck(c); cx.notify(); }).child("Run")))
-            .child(h_flex().gap(2).children(PERIODS.map((p) => chip(`${c.id}-${p}`, p === "off" ? "Off" : p[0].toUpperCase() + p.slice(1), every === p,
-              (_e, cx) => { this.store(`every-${c.id}`, p); cx.notify(); }))));
-        })))
+      .child(v_flex().gap(4).children(CHECKS.map((c) => h_flex().gap(8).items_center().py(6)
+        .child(div().flex_1().text_size(13).text_color(t.foreground).child(c.label))
+        .child(h_flex().gap(2).children(PERIODS.map((p) => chip(`${c.id}-${p}`, p === "off" ? "Off" : p[0].toUpperCase() + p.slice(1), this.every(c) === p,
+          (_e, cx) => { this.store(`every-${c.id}`, p); cx.notify(); })))))))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().text_size(12).text_color(t.muted).child("Remind me at"))
+        .child(div().flex_1().text_size(13).text_color(t.foreground).child("Remind me at"))
         .child(div().id("hour-down").size(22).flex().items_center().justify_center().rounded(5).hover((s) => s.bg(t.hover)).on_click((_e, cx) => setHour(hour - 1, cx)).child("−"))
         .child(div().w(44).text_center().text_size(13).text_color(t.foreground).child(`${String(hour).padStart(2, "0")}:00`))
         .child(div().id("hour-up").size(22).flex().items_center().justify_center().rounded(5).hover((s) => s.bg(t.hover)).on_click((_e, cx) => setHour(hour + 1, cx)).child("+")))
-      .child(div().text_size(11).text_color(t.dim).child("Reminders show while this window is open. A reminder never starts an agent: click it to open one."));
+      .child(div().text_size(11).text_color(t.dim).child("Off means it only runs when you press Run. Reminders show while this window is open, once a day for each check that is due; clicking one opens it. Nothing starts by itself. This schedule is yours: it is not shared."));
   }
 }

@@ -18,3 +18,10 @@ console.log("goals parser ok");
   assert.equal(DAY, 86_400_000)
 }
 console.log('schedule ok')
+{
+  const { parseChecks, renderChecks } = await import('./goals.js')
+  const lists = { 'Daily check': ['Keys in the changes', 'New TODOs'], 'Weekly review': [] }
+  assert.deepEqual(parseChecks(renderChecks(lists)), lists)
+  assert.deepEqual(parseChecks('## A\r\n- [x] one\n* two\n\nnot an item\n'), { A: ['one', 'two'] })
+  console.log('checks ok')
+}
