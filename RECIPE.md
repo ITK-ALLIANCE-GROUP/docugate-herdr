@@ -38,6 +38,11 @@ tabs, and report your Claude plan usage. Traffic is plain HTTP on your network, 
 Wi-Fi you trust. Needs Node.js 20 or newer.
 
 Install: `node install.mjs` (copies the files, adds Alt+G if free, switches to the layout).
+Everything in one command (Herdr if missing, Node.js, then this pack):
+
+- Windows (PowerShell): `irm https://raw.githubusercontent.com/ITK-ALLIANCE-GROUP/docugate-herdr/main/get.ps1 | iex`
+- macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/ITK-ALLIANCE-GROUP/docugate-herdr/main/get.sh | sh`
+
 Update: `node install.mjs --update`, or `npx -y github:ITK-ALLIANCE-GROUP/docugate-herdr --update`.
 Once a day Docu tabs reads `mods/docugate/VERSION` from this repo on GitHub; when it is newer than
 yours, it updates by itself (Settings → Updates → Update automatically, on by default), or the home list
