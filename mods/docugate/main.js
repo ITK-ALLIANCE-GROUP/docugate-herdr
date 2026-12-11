@@ -324,9 +324,11 @@ export default class DocuGate extends View {
     return v_flex().gap(8)
       .when(!!this.note, (el) => el.child(div().text_size(12).text_color(t.error ?? t.accent).child(this.note)))
       .children(CHECKS.map((c) => {
-        const late = overdue.includes(c), open = this.openCheck === c.id, items = this.items(c);
+        const late = overdue.includes(c), open = this.openCheck === c.id, items = this.items(c), shut = this.folded?.[c.id] ?? true;
         return v_flex().gap(10).p(12).rounded(8).bg(t.background)
-          .child(h_flex().id(`chk-${c.id}`).gap(8).items_center()
+          .child(h_flex().id(`chk-${c.id}`).gap(8).items_center().cursor_pointer()
+            .on_click((_e, cx) => { this.folded = { ...this.folded, [c.id]: !shut }; if (!shut && open) this.openCheck = null; cx.notify(); })
+            .child(icon(shut ? "chevron" : "chevron-down", t.muted, 14))
             .child(v_flex().flex_1().min_w(0).gap(2)
               .child(h_flex().gap(6).items_center()
                 .child(div().text_size(13).font_semibold().text_color(t.foreground).child(c.label))
@@ -336,13 +338,13 @@ export default class DocuGate extends View {
               .bg(late ? t.solid : t.raised).text_color(late ? t.solid_foreground : t.foreground).text_size(12)
               .hover((s) => s.opacity(0.9)).on_click((_e, cx) => { cx.stop_propagation(); this.runCheck(c); cx.notify(); })
               .tooltip("Opens Claude in plan mode: it reports first and changes nothing until you approve").child("Run"))))
-          .child(div().text_size(12).text_color(t.muted).child(`${c.about}. It looks for:`))
-          .child(v_flex().gap(6).children(items.map((item, j) => h_flex().id(`${c.id}-i${j}`).gap(8).items_start()
+          .when(!shut, (el) => el.child(div().text_size(12).text_color(t.muted).child(`${c.about}. It looks for:`)))
+          .when(!shut, (el) => el.child(v_flex().gap(6).children(items.map((item, j) => h_flex().id(`${c.id}-i${j}`).gap(8).items_start()
               .child(div().pt(1).child(icon("open", t.dim, 12)))
               .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(item))
               .when(open && local && items.length > 1, (el) => el.child(div().id(`${c.id}-x${j}`).px(4).text_size(12).text_color(t.dim).hover((s) => s.text_color(t.foreground))
-                .on_click((_e, cx) => { this.saveItems(c, items.filter((_, k) => k !== j)).then(() => cx.notify()); }).tooltip("Stop checking this").child("×"))))))
-          .when(local, (el) => el.child(div().id(`edit-${c.id}`).text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground))
+                .on_click((_e, cx) => { this.saveItems(c, items.filter((_, k) => k !== j)).then(() => cx.notify()); }).tooltip("Stop checking this").child("×")))))))
+          .when(local && !shut, (el) => el.child(div().id(`edit-${c.id}`).text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground))
             .on_click((_e, cx) => { this.openCheck = open ? null : c.id; this.note = null; cx.notify(); }).child(open ? "Done" : "Edit list")))
           .when(open, (el) => el
             .when(local, (el) => el.child(div().id(`add-${c.id}`).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(t.border)
