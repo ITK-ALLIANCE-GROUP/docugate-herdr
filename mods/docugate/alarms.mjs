@@ -5,6 +5,7 @@
 //   login                         -> signs in through the browser (GitHub), saves the token -> { ok }
 //   me <saveDir>                  -> { user: { name, login, email, plan } }, and the GitHub picture saved as <saveDir>/avatar.png
 //   logout                        -> forgets the token on this computer
+//   latest                        -> { version } of the pack on GitHub, to offer an update
 //   workspace <root>              -> this repo, its folders, the spaces you can link (by workspace), and what is linked
 //   connect <root> <path> <type> <spaceId|none> -> links one folder (a codebase) to a space, saves its project token
 //   list                          -> { alarms, mail }
@@ -151,6 +152,11 @@ export async function main([action, ...args]) {
       writeFileSync(TOKENS(), JSON.stringify({ ...tokens, [path ? `${repo}#${path}` : repo]: r.token }, null, 2) + "\n", { mode: 0o600 });
     }
     return { ok: true };
+  }
+  if (action === "latest") {
+    const res = await fetch("https://raw.githubusercontent.com/ITK-ALLIANCE-GROUP/docugate-herdr/main/mods/docugate/VERSION", { signal: AbortSignal.timeout(10000) }).catch(() => null);
+    const v = res?.ok ? (await res.text()).trim() : "";
+    return /^\d+\.\d+\.\d+$/.test(v) ? { version: v } : { error: "unknown" };
   }
   if (action === "logout") { rmSync(CREDS, { force: true }); return { ok: true }; }
   if (action === "me") {

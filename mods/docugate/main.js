@@ -38,7 +38,8 @@ export default class DocuGate extends View {
       if (this.loggingIn && !this.loginLink) readTextFile(`${appHome()}/data/docugate/login-link.txt`).then((l) => { if (l && this.loggingIn) { this.loginLink = l.trim(); cx.notify(); } }).catch(() => {});
     });
     // The schedule: timers only run while Herdr is open, so on open anything overdue shows at once.
-    cx.timer.every(60_000, (cx) => { this.remind(); this.refreshAlarms(cx); });
+    cx.timer.every(60_000, (cx) => { this.remind(); this.refreshAlarms(cx); this.checkUpdate(cx); });
+    this.checkUpdate(cx);
     // A click on a reminder sends "docugate.run-<check>": open the agent and count it as run.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -85,6 +86,23 @@ export default class DocuGate extends View {
       const r = await exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: args[0] === "login" ? 320000 : 20000 });
       return JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}");
     } catch { return { error: "helper_failed" }; }
+  }
+
+  // Installed packs don't update themselves: once a day, compare ours with the one on GitHub and offer the update.
+  checkUpdate(cx) {
+    const last = Number(localStorage.getItem("update-checked") ?? 0);
+    if (Date.now() - last < 86_400_000 && this.updateChecked) return;
+    this.updateChecked = true; localStorage.setItem("update-checked", String(Date.now()));
+    Promise.all([readTextFile(`${appHome()}/mods/docugate/VERSION`).catch(() => null), this.alarms("latest")]).then(([mine, r]) => {
+      const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+      this.update = r.version && mine && newer(r.version, mine.trim()) ? r.version : null;
+      cx.notify();
+    });
+  }
+
+  runUpdate() {
+    run("tab.new", { name: "Update DocuGate", argv: ["npx", "-y", "github:ITK-ALLIANCE-GROUP/docugate-herdr", "--update"] });
+    this.update = null;
   }
 
   refreshAlarms(cx) {
@@ -316,6 +334,12 @@ export default class DocuGate extends View {
         .child(icon("chevron", t.dim, 12));
       const group = (title) => div().pt(10).pb(4).px(10).text_size(11).font_semibold().text_color(t.dim).child(title);
       return page(v_flex().gap(2)
+        .when(!!this.update, (el) => el.child(h_flex().gap(10).p(10).mb(4).items_center().rounded(8).bg(t.background).border_1().border_color(t.accent)
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(div().text_size(13).font_semibold().text_color(t.foreground).child(`DocuGate ${this.update} is out`))
+            .child(div().text_size(12).text_color(t.muted).child("Updates replace only DocuGate's own files.")))
+          .child(div().id("update").h(28).px(12).flex().items_center().rounded(6).bg(t.solid).text_color(t.solid_foreground).text_size(12).font_semibold()
+            .hover((st) => st.opacity(0.9)).on_click((_e, cx) => { this.runUpdate(); cx.notify(); }).child("Update"))))
         .child(group("This project")).children(SECTIONS.filter(([k]) => !KIT[k]).map(row))
         .child(group("Agent kit")).children(SECTIONS.filter(([k]) => KIT[k]).map(row)));
     }

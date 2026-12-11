@@ -38,7 +38,9 @@ tabs, and report your Claude plan usage. Traffic is plain HTTP on your network, 
 Wi-Fi you trust. Needs Node.js 20 or newer.
 
 Install: `node install.mjs` (copies the files, adds Alt+G if free, switches to the layout).
-Update: `node install.mjs --update`.
+Update: `node install.mjs --update`, or `npx -y github:ITK-ALLIANCE-GROUP/docugate-herdr --update`.
+Once a day Docu tabs reads `mods/docugate/VERSION` from this repo on GitHub; when it is newer than
+yours, the home list shows "DocuGate x.y.z is out" with **Update**, which runs that npx command in a tab.
 
 ## Your phone
 
