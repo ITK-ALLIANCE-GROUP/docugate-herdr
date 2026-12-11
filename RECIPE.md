@@ -65,6 +65,8 @@ answer, send messages and photos, and open or close agents. To stop it, run
   semibold, then search and hide-sidebar buttons. Spaces and agents below, as in Herdr's layout.
 - **Tab bar:** the usual tabs, `+`, then Files, Changes and **Docu tabs** (Flex mark + label),
   then the window buttons, always at the far right. One side panel shows one of the three.
+- **Files:** as in Herdr, plus a right-click menu on any file or folder: **Open file location**
+  (Explorer or Finder with the file selected; **Open folder** on a folder), **Copy path**, **Copy relative path**.
 - **Docu tabs (side panel card, 368px, 10px corners, 1px border, like Files):**
   - Home: two groups, **This project** (Goals, Features, Code quality, Ideas, Leak alarms) and
     **Agent kit** (Harness, Memory, Tools, Token savers: "Coming soon" for now), each row with a
@@ -108,7 +110,7 @@ answer, send messages and photos, and open or close agents. To stop it, run
 
 - `layouts/docugate.json`: Herdr's layout with the sidebar's brand block and footer on
   `docugate-chrome`, the tab row on `docugate-tabs`, and the side panel stack `panel-body` holding `files`,
-  `changes` and `goals` (the `docugate` mod). Uses the shipped `spaces`, `agents`, `pane`, `files`, `changes`,
+  `changes` and `goals` (the `docugate` mod). Uses the shipped `spaces`, `agents`, `pane`, `changes`,
   `workspace-status`.
 - `mods/docugate`: `main.js` (view), `goals.js` (the goals.md parser: `##` is a goal,
   `- [x]`/`- [ ]` criteria, `Owner:`, `Mission:`; checks.md; the schedule), `prompt.js` (every
@@ -117,6 +119,7 @@ answer, send messages and photos, and open or close agents. To stop it, run
   `nextCommand`, `run("tab.new")`, `theme`.
 - `mods/docugate-chrome`, `mods/docugate-tabs`: copies of the shipped `workspace-chrome` and
   `tabs` with the brand, `setWindowTitle("DocuGate")`, and the Docu tabs button (see NOTICE.md).
+- `mods/docugate-files`: a copy of the shipped `files` with the right-click menu (see NOTICE.md).
 
 ## Watch out
 
