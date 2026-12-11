@@ -53,9 +53,12 @@ let changed = false;
 for (const [section, keys] of Object.entries(ours)) {
   mine[section] ??= {};
   for (const [key, action] of Object.entries(keys)) {
-    // The old Alt+G (before Docu tabs joined the side panel) is ours to replace.
-    const old = JSON.stringify({ command: "layout.toggle", args: { id: "goals" } });
-    if (!(key in mine[section]) || JSON.stringify(mine[section][key]) === old) { mine[section][key] = action; changed = true; }
+    // The old Alt+G toggled the Goals block, whose id Herdr may have rewritten. A layout.toggle of a block
+    // the new layout doesn't have does nothing, so it is ours to replace.
+    const ids = JSON.stringify(JSON.parse(fs.readFileSync(path.join(pack, "layouts/docugate.json"), "utf8")));
+    const cur = mine[section][key];
+    const dead = cur?.command === "layout.toggle" && (cur.args?.id === "goals" || !ids.includes(`"id":"${cur.args?.id}"`));
+    if (!(key in mine[section]) || dead) { mine[section][key] = action; changed = true; }
     else if (JSON.stringify(mine[section][key]) !== JSON.stringify(action))
       console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the Goals panel's ${key} was not added.`);
   }

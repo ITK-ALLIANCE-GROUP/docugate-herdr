@@ -99,3 +99,18 @@ export const CHECK_KINDS = [
 ];
 
 export const checkPrompt = (kind, items) => [kind.intro, `Check for:\n${items.map((i) => `- ${i}`).join("\n")}`, kind.outro, RULES].join("\n\n");
+
+// Ideas: every idea lands in ideas.md first, scored on fit; the best become goals, the worst are dropped with a reason.
+export const ADD_IDEA = [
+  "I have an idea for this project. First ask me what it is.",
+  "Then read ideas.md (its scoring rules are at the top), goals.md and features.md, and score it: Fit 1-5 for what this project is for and what people pay for, Effort S/M/L.",
+  "Say plainly whether something like it exists or is already planned, and push back if it is weak or there is a better version.",
+  "Once we agree, add it to the Ranked table in ideas.md (renumbering by fit), or to Dropped with one line on why. Change nothing else.", RULES,
+].join(" ");
+
+export const AUDIT_IDEAS = [
+  "Audit ideas.md. Read it with goals.md, features.md and the code.",
+  "For each ranked idea: is its Fit still right; is it built, half built or overtaken by something else; is its Next step still true.",
+  "Say which one or two should become goals now, and which should move to Dropped, each with one line on why.",
+  "Show me the new table, then edit ideas.md once I approve. Change nothing else.", RULES,
+].join(" ");

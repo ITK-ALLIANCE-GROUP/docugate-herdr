@@ -25,3 +25,10 @@ console.log('schedule ok')
   assert.deepEqual(parseChecks('## A\r\n- [x] one\n* two\n\nnot an item\n'), { A: ['one', 'two'] })
   console.log('checks ok')
 }
+{
+  const { parseIdeas } = await import('./goals.js')
+  const i = parseIdeas('# Ideas\n## Ranked\n\n| # | Idea | Fit | Effort | Why | Next step |\n|---|---|---|---|---|---|\n| 1 | Leak alarm | 5 | M | fits | plan |\n| 2 | Sounds | 3 | S | fun | picker |\n\n## Leak alarm\n| not | a row |\n\n## Dropped\n\n| Idea | Why dropped |\n|---|---|\n| Bundling repos | licences differ |\n')
+  assert.deepEqual(i.ranked.map((r) => [r.rank, r.idea, r.fit, r.effort, r.next]), [[1, 'Leak alarm', 5, 'M', 'plan'], [2, 'Sounds', 3, 'S', 'picker']])
+  assert.deepEqual(i.dropped, [{ idea: 'Bundling repos', why: 'licences differ' }])
+  console.log('ideas ok')
+}

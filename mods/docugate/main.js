@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand } from "herdr";
-import { parseGoals, parseChecks, renderChecks, dueAt, DAY } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles } from "./prompt.js";
+import { parseGoals, parseChecks, renderChecks, parseIdeas, dueAt, DAY } from "./goals.js";
+import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS } from "./prompt.js";
 
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
 const CHECKS = CHECK_KINDS;
@@ -116,7 +116,7 @@ export default class DocuGate extends View {
         let paths;
         try { paths = await w; } catch { return; }
         if (this.key !== key) return;
-        if (paths.some((p) => /(goals|features|checks)\.md$/i.test(p) || norm(p) === norm(root))) {
+        if (paths.some((p) => /(goals|features|checks|ideas)\.md$/i.test(p) || norm(p) === norm(root))) {
           await this.load(root, on);
           cx.notify();
         }
@@ -133,7 +133,9 @@ export default class DocuGate extends View {
       } catch { return null; }
     };
     const raw = async (name) => { if (!root) return null; try { return await readTextFile(`${root}/${name}`, { on }); } catch { return null; } };
-    [this.goals, this.features, this.checksText] = await Promise.all([read("goals.md"), read("features.md"), raw("checks.md")]);
+    let ideas;
+    [this.goals, this.features, this.checksText, ideas] = await Promise.all([read("goals.md"), read("features.md"), raw("checks.md"), raw("ideas.md")]);
+    this.ideas = ideas == null ? null : parseIdeas(ideas);
   }
 
   async close() { this.watch?.cancel(); }
@@ -154,7 +156,7 @@ export default class DocuGate extends View {
     const buttons = (list) => !local ? null : h_flex().gap(6).flex_wrap().children(list.map(([key, label, task]) => button(key, label, () => ask(label, task))));
 
     // A home list of sections; each opens full-panel with a back arrow. New sections are new rows, not narrower tabs.
-    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"]];
+    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"], ["ideas", "Ideas"]];
     const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
     const overdue = CHECKS.filter((c) => { const d = dueAt(this.every(c), this.lastRun(c), this.hour()); return d != null && Date.now() >= d; });
@@ -195,6 +197,7 @@ export default class DocuGate extends View {
         goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
         features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
         quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
+        ideas: !this.ideas ? "Not set up" : this.ideas.ranked.length ? `${this.ideas.ranked.length} ranked · top: ${this.ideas.ranked[0].idea}` : "No ideas yet",
       };
       return page(v_flex().gap(2).children(SECTIONS.map(([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
         .hover((st) => st.bg(t.hover)).on_click((_e, cx) => setTab(key, cx))
@@ -206,6 +209,7 @@ export default class DocuGate extends View {
     }
 
     if (tab === "quality") return page(this.quality(t, icon, buttons, overdue));
+    if (tab === "ideas") return page(buttons([["add-idea", "Add an idea", ADD_IDEA], ["audit-ideas", "Audit ideas", AUDIT_IDEAS]]), this.ideasView(t, icon));
 
     const features = tab === "features";
     const goals = (features ? this.features : this.goals)?.goals ?? [];
@@ -337,12 +341,39 @@ export default class DocuGate extends View {
             .child(v_flex().gap(6).children(items.map((item, j) => h_flex().id(`${c.id}-i${j}`).gap(8).items_start()
               .child(div().pt(1).child(icon("open", t.dim, 12)))
               .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(item))
-              .when(local, (el) => el.child(div().id(`${c.id}-x${j}`).px(4).text_size(12).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+              .when(local && items.length > 1, (el) => el.child(div().id(`${c.id}-x${j}`).px(4).text_size(12).text_color(t.dim).hover((s) => s.text_color(t.foreground))
                 .on_click((_e, cx) => { this.saveItems(c, items.filter((_, k) => k !== j)).then(() => cx.notify()); }).tooltip("Stop checking this").child("×"))))))
             .when(local, (el) => el.child(div().id(`add-${c.id}`).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(t.border)
               .cursor_text().child(Input.new(this.adding).h_full().text_size(12).text_color(t.foreground))))
             .child(div().text_size(11).text_color(t.dim).child("Saved in checks.md, so your team and its agents check the same things.")));
       }));
+  }
+
+  // Ideas: ideas.md's ranked table, best first; open one for why and its next step. Dropped ones fold away.
+  ideasView(t, icon) {
+    if (!this.ideas) return div().text_size(12).text_color(t.muted).child("No ideas.md here yet. Add an idea and the agent creates it, with the scoring rules at the top.");
+    const toggle = (key) => (_e, cx) => { this.open = { ...this.open, [key]: !this.open?.[key] }; cx.notify(); };
+    const built = (r) => /^built/i.test(r.next);
+    return v_flex().gap(2)
+      .children(this.ideas.ranked.map((r) => {
+        const key = `idea${r.rank}`, open = !!this.open?.[key];
+        return v_flex().gap(6).pb(open ? 8 : 0)
+          .child(h_flex().id(key).min_h(40).px(6).py(6).gap(10).items_center().rounded(6).hover((st) => st.bg(t.hover)).on_click(toggle(key))
+            .child(div().w(18).text_size(12).text_color(t.dim).child(String(r.rank)))
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(div().text_size(13).text_color(built(r) ? t.muted : t.foreground).when(!open, (el) => el.truncate()).child(r.idea))
+              .child(div().text_size(11).text_color(t.muted).child(`Fit ${r.fit ?? "?"} of 5 · Effort ${r.effort ?? "?"}${built(r) ? " · built" : ""}`))))
+          .when(open, (el) => el.child(v_flex().gap(6).pl(34)
+            .child(div().text_size(12).text_color(t.muted).child(r.why))
+            .when(!!r.next, (el) => el.child(div().text_size(12).text_color(t.foreground).child(`Next: ${r.next}`)))));
+      }))
+      .when(this.ideas.dropped.length > 0, (el) => el.child(h_flex().id("dropped").h(28).px(6).gap(8).items_center().rounded(6).hover((st) => st.bg(t.hover))
+        .on_click(toggle("dropped"))
+        .child(div().flex_1().text_size(12).text_color(t.muted).child(`${this.ideas.dropped.length} dropped`))
+        .child(div().text_size(12).text_color(t.muted).child(this.open?.dropped ? "Hide" : "Show"))))
+      .when(!!this.open?.dropped, (el) => el.children(this.ideas.dropped.map((d, i) => v_flex().gap(2).px(6).py(6)
+        .child(div().text_size(12).text_color(t.muted).child(d.idea))
+        .child(div().text_size(11).text_color(t.dim).child(d.why)))));
   }
 
   // Behind the cog: how often each check is due, and when the reminder comes.

@@ -57,3 +57,19 @@ export function renderChecks(lists) {
   return "# Checks\n\n<!-- What each Code quality check in Docu tabs looks for. Add a line to check one more thing. -->\n\n" +
     Object.entries(lists).map(([name, items]) => `## ${name}\n${items.map((i) => `- ${i}`).join("\n")}\n`).join("\n");
 }
+
+/** ideas.md: the "## Ranked" table (# | Idea | Fit | Effort | Why | Next step) and the "## Dropped" table (Idea | Why). */
+export function parseIdeas(text) {
+  const out = { ranked: [], dropped: [] };
+  let section = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const h = /^##\s+(.+?)\s*$/.exec(line);
+    if (h) { section = /^ranked/i.test(h[1]) ? "ranked" : /^dropped/i.test(h[1]) ? "dropped" : null; continue; }
+    if (!section || !/^\s*\|/.test(line) || /^\s*\|\s*[-:]/.test(line)) continue;
+    const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    if (section === "ranked" && /^\d+$/.test(cells[0]))
+      out.ranked.push({ rank: Number(cells[0]), idea: cells[1], fit: Number(cells[2]) || null, effort: cells[3] || null, why: cells[4] || "", next: cells[5] || "" });
+    if (section === "dropped" && cells.length >= 2 && !/^idea$/i.test(cells[0])) out.dropped.push({ idea: cells[0], why: cells[1] });
+  }
+  return out;
+}
