@@ -265,10 +265,6 @@ export default class DocuGate extends View {
       .when(tab === "home", (el) => el.child(iconButton("open-settings", icon("cog", t.muted, 14), (_e, cx) => { this.loadWorkspace(cx); setTab("settings", cx); }).tooltip("Settings")))
       .when(tab === "quality", (el) => el.child(iconButton("settings", icon("cog", this.qualitySettings ? t.foreground : t.muted, 14),
         (_e, cx) => { this.qualitySettings = !this.qualitySettings; cx.notify(); }).tooltip("When checks run")))
-      .when(!!this.me, (el) => el.child(div().id("profile").size(24).rounded(12).overflow_hidden().flex().items_center().justify_center()
-        .bg(t.accent).text_color(t.solid_foreground ?? t.background).text_size(11).font_semibold().cursor_pointer()
-        .on_click((_e, cx) => { this.loadWorkspace(cx); setTab("settings", cx); }).tooltip("Settings")
-        .child(this.me?.login ? image(`data/docugate/avatar.png`).size(24).rounded(12) : (this.me?.name || "?").slice(0, 1).toUpperCase())))
       .child(iconButton("collapse", icon("sidebar", t.muted, 14), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
     const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 

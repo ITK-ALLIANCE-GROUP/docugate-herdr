@@ -18,7 +18,7 @@ Code quality check writes `checks.md` at the project root.
 (GitHub or Google; if it does not open, Copy the link puts the sign-in address on the clipboard) and comes back to a one-off local address, which saves a token in
 `~/.docugate/credentials.json` (the same sign-in as `docugate login`). Opened signed out, DocuGate
 shows Docu tabs with its sign-in screen once; terminals work either way. The header shows your
-GitHub picture (saved in `data/docugate/avatar.png`); it and the cog open **Settings**: your account
+The cog opens **Settings**: your account
 (Open the dashboard, Sign out), the space this repo belongs to, listed by workspace (yours or an
 organization's), and each folder that is a codebase of its own, marked Frontend, Backend, Serverless
 or Monorepo and linked to that space. Linking saves a project token in `~/.docugate/projects.json`,
