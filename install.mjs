@@ -45,6 +45,10 @@ for (const rel of files) {
 }
 console.log(`Copied ${files.length} files into ${home}`);
 
+// Herdr opened from the app menu may not have nvm's PATH; the mods start this Node.
+fs.mkdirSync(path.join(home, "data/docugate"), { recursive: true });
+fs.writeFileSync(path.join(home, "data/docugate/node-path"), process.execPath + "\n");
+
 // Keys: add the pack's keys, never replace one the person already uses.
 const keysFile = path.join(home, "keys.json");
 const mine = fs.existsSync(keysFile) ? JSON.parse(fs.readFileSync(keysFile, "utf8")) : {};

@@ -2,6 +2,9 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, setWindowTitle, checking, hc, home, appHome, readTextFile, writeTextFile, knownAgents } from "herdr";
 
+// Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
+let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
+
 // The owl is drawn light for dark bars; on a light theme it needs its navy copy to show.
 const isLight = (hex) => { const n = parseInt((hex ?? "#000").slice(1, 7), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140; };
 
@@ -13,7 +16,7 @@ async function startPhone() {
   const r = await hc(["get", "docugate-phone", "--json"]).catch(() => null);
   if (/"state"\s*:\s*"live"/.test(r?.stdout ?? "")) return;
   await hc(["rm", "docugate-phone"]).catch(() => null);
-  await hc(["run", "--bg", "--name", "docugate-phone", "--no-notify", "--label", "docugate=phone", "node", `${appHome()}/mods/docugate-phone/server/server.mjs`]).catch(() => null);
+  await hc(["run", "--bg", "--name", "docugate-phone", "--no-notify", "--label", "docugate=phone", await node(), `${appHome()}/mods/docugate-phone/server/server.mjs`]).catch(() => null);
 }
 
 function find(node, id) {

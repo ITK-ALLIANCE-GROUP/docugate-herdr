@@ -8,6 +8,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay, run } from "herdr";
 
+// Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
+let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
+
 const CONFIG = () => `${home()}/.docugate/remote.json`;
 const SERVER = () => `${appHome()}/mods/docugate-phone/server/server.mjs`;
 
@@ -16,7 +19,7 @@ async function startPhone() {
   const r = await hc(["get", "docugate-phone", "--json"]).catch(() => null);
   if (/"state"\s*:\s*"live"/.test(r?.stdout ?? "")) return;
   await hc(["rm", "docugate-phone"]).catch(() => null);
-  await hc(["run", "--bg", "--name", "docugate-phone", "--no-notify", "--label", "docugate=phone", "node", SERVER()]);
+  await hc(["run", "--bg", "--name", "docugate-phone", "--no-notify", "--label", "docugate=phone", await node(), SERVER()]);
 }
 
 export default class PhoneAdd extends View {
@@ -64,7 +67,7 @@ export default class PhoneAdd extends View {
         // The password goes through a file the server deletes at once, never on a command line.
         const file = `${home()}/.docugate-password-${Date.now()}`;
         await writeTextFile(file, password, null);
-        const r = await exec("node", [SERVER(), "--password-file", file, "--name", name], { timeout: 20000 });
+        const r = await exec(await node(), [SERVER(), "--password-file", file, "--name", name], { timeout: 20000 });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout || "It could not save.").trim());
         // A running server keeps the old password in memory: start it again.
         await hc(["kill", "docugate-phone"]).catch(() => null);
@@ -87,7 +90,7 @@ export default class PhoneAdd extends View {
   // What a phone on this Wi-Fi meets: the server answering, this PC's addresses, a Linux firewall in the way.
   diagnose(cx) {
     cx.spawn(async (cx) => {
-      const r = await exec("node", [SERVER(), "--check"], { timeout: 15000 }).catch(() => null);
+      const r = await exec(await node(), [SERVER(), "--check"], { timeout: 15000 }).catch(() => null);
       try { this.health = JSON.parse(r?.stdout ?? ""); } catch { this.health = null; }
       cx.notify();
     });
