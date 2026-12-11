@@ -66,7 +66,7 @@ for (const [section, keys] of Object.entries(ours)) {
 if (changed) {
   if (fs.existsSync(keysFile)) fs.copyFileSync(keysFile, keysFile + ".before-docugate");
   fs.writeFileSync(keysFile, JSON.stringify(mine, null, 2) + "\n");
-  console.log("Added the pack's keys to keys.json (Alt+G: Goals, Ctrl+Shift+V: paste in a terminal)");
+  console.log("Added the pack's keys to keys.json (Alt+G: Goals, Ctrl+V and Ctrl+Shift+V: paste in a terminal)");
 }
 
 // Switch the open window to the DocuGate layout, if Herdr is running.
