@@ -60,13 +60,13 @@ for (const [section, keys] of Object.entries(ours)) {
     const dead = cur?.command === "layout.toggle" && (cur.args?.id === "goals" || !ids.includes(`"id":"${cur.args?.id}"`));
     if (!(key in mine[section]) || dead) { mine[section][key] = action; changed = true; }
     else if (JSON.stringify(mine[section][key]) !== JSON.stringify(action))
-      console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the Goals panel's ${key} was not added.`);
+      console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the pack's ${key} was not added.`);
   }
 }
 if (changed) {
   if (fs.existsSync(keysFile)) fs.copyFileSync(keysFile, keysFile + ".before-docugate");
   fs.writeFileSync(keysFile, JSON.stringify(mine, null, 2) + "\n");
-  console.log("Added Alt+G (show or hide Goals) to keys.json");
+  console.log("Added the pack's keys to keys.json (Alt+G: Goals, Ctrl+Shift+V: paste in a terminal)");
 }
 
 // Switch the open window to the DocuGate layout, if Herdr is running.

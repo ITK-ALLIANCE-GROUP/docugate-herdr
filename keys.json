@@ -3,5 +3,8 @@
     "alt-g": {
       "command": "docugate-tabs:docu"
     }
+  },
+  "terminal": {
+    "ctrl-shift-v": "terminal.paste"
   }
 }
