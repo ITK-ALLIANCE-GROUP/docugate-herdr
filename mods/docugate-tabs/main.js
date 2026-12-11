@@ -1,6 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, checking, exec, appHome, notify } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, checking, exec, appHome, notify, readTextFile } from "herdr";
+
+// Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
+let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -33,7 +36,7 @@ export default class Tabs extends View {
     // Alt+G ("docugate-tabs:docu" in keys.json): open Docu tabs in the side panel, or close it.
     if (!checking()) cx.spawn(async () => { for (;;) { if (await nextCommand() === "docu") togglePanel("goals"); } });
     // DocuGate: opened signed out, show Docu tabs (its sign-in screen) once and say so. Terminals stay usable.
-    if (!checking()) exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, "status"], { timeout: 20000 }).then((r) => {
+    if (!checking()) node().then((n) => exec(n, [`${appHome()}/mods/docugate/alarms.mjs`, "status"], { timeout: 20000 })).then((r) => {
       if (JSON.parse(r.stdout.trim() || "{}").signedIn !== false) return;
       run("layout.select", { stack: "panel-body", child: "goals" }); run("layout.show", { id: "panel" });
       notify({ title: "Sign in to DocuGate", body: "Docu tabs needs your DocuGate account. It's free to start.", level: "info" });

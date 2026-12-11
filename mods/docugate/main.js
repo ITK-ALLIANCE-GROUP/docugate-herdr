@@ -4,6 +4,9 @@ import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme,
 import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
 import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, starterFile, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
 
+// Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
+let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
+
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
 const CHECKS = CHECK_KINDS;
 const PERIODS = ["off", "daily", "weekly", "monthly"];
@@ -83,7 +86,7 @@ export default class DocuGate extends View {
   async alarms(...args) {
     try {
       // Sign-in waits for the browser, up to 5 minutes; everything else is quick.
-      const r = await exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: args[0] === "login" ? 320000 : 20000 });
+      const r = await exec(await node(), [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: args[0] === "login" ? 320000 : 20000 });
       return JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}");
     } catch { return { error: "helper_failed" }; }
   }

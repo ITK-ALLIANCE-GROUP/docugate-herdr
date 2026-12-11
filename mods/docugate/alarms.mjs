@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const BASE = process.env.DOCUGATE_URL ?? "https://trydocugate.site";
@@ -165,7 +165,9 @@ export async function main([action, ...args]) {
     // npx is a .cmd on Windows, which needs a shell; the arguments are fixed, nothing from outside goes in.
     const cmd = "npx -y github:ITK-ALLIANCE-GROUP/docugate-herdr --update";
     const r = process.platform === "win32" ? spawnSync(cmd, { shell: true, encoding: "utf8", timeout: 240000 })
-      : spawnSync("npx", cmd.split(" ").slice(1), { encoding: "utf8", timeout: 240000 });
+      // Herdr opened from the app menu may lack nvm's PATH: use the npx (and node) next to this node.
+      : spawnSync(existsSync(join(dirname(process.execPath), "npx")) ? join(dirname(process.execPath), "npx") : "npx", cmd.split(" ").slice(1), { encoding: "utf8", timeout: 240000,
+          env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` } });
     return r.status === 0 ? { ok: true } : { error: "update_failed", detail: String(r.stderr || r.stdout || "").slice(-300) };
   }
   if (action === "logout") { rmSync(CREDS, { force: true }); return { ok: true }; }

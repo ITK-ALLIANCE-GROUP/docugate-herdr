@@ -45,6 +45,10 @@ for (const rel of files) {
 }
 console.log(`Copied ${files.length} files into ${home}`);
 
+// Herdr opened from the app menu may not have nvm's PATH; the mods start this Node.
+fs.mkdirSync(path.join(home, "data/docugate"), { recursive: true });
+fs.writeFileSync(path.join(home, "data/docugate/node-path"), process.execPath + "\n");
+
 // Keys: add the pack's keys, never replace one the person already uses.
 const keysFile = path.join(home, "keys.json");
 const mine = fs.existsSync(keysFile) ? JSON.parse(fs.readFileSync(keysFile, "utf8")) : {};
@@ -60,13 +64,13 @@ for (const [section, keys] of Object.entries(ours)) {
     const dead = cur?.command === "layout.toggle" && (cur.args?.id === "goals" || !ids.includes(`"id":"${cur.args?.id}"`));
     if (!(key in mine[section]) || dead) { mine[section][key] = action; changed = true; }
     else if (JSON.stringify(mine[section][key]) !== JSON.stringify(action))
-      console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the Goals panel's ${key} was not added.`);
+      console.log(`Kept your ${key} (${JSON.stringify(mine[section][key])}); the pack's ${key} was not added.`);
   }
 }
 if (changed) {
   if (fs.existsSync(keysFile)) fs.copyFileSync(keysFile, keysFile + ".before-docugate");
   fs.writeFileSync(keysFile, JSON.stringify(mine, null, 2) + "\n");
-  console.log("Added Alt+G (show or hide Goals) to keys.json");
+  console.log("Added the pack's keys to keys.json (Alt+G: Goals, Ctrl+V and Ctrl+Shift+V: paste in a terminal)");
 }
 
 // Switch the open window to the DocuGate layout, if Herdr is running.

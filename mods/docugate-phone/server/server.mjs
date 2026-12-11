@@ -17,7 +17,8 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.PORT) || 7420;
 const HC = process.env.HC || (process.platform === "win32"
   ? path.join(process.env.LOCALAPPDATA ?? "", "Programs", "herdr-core", "hc.exe")
-  : "hc");
+  // Herdr opened from the app menu may lack ~/.local/bin on PATH, where Linux and macOS installs put hc.
+  : fs.existsSync(path.join(os.homedir(), ".local", "bin", "hc")) ? path.join(os.homedir(), ".local", "bin", "hc") : "hc");
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The password is yours: chosen the first time this runs, kept only as a scrypt hash.
 const configFile = path.join(os.homedir(), ".docugate", "remote.json");
@@ -47,6 +48,11 @@ function askHidden(question) {
   });
 }
 
+// This PC's Wi-Fi/LAN addresses: Docker, VM and VPN-bridge interfaces are left out, a phone can't reach them.
+const lanIps = () => Object.entries(os.networkInterfaces())
+  .filter(([n]) => !/^(docker|br-|veth|virbr|vboxnet|vmnet|lxcbr|lxdbr|cni|flannel|podman)/.test(n))
+  .flatMap(([, l]) => l).filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i.address);
+
 if (process.argv.includes("--node")) { console.log(process.execPath); process.exit(0); }
 
 /** What a phone on this Wi-Fi would meet: the server answering locally and on each address, and a firewall on Linux. */
@@ -56,7 +62,7 @@ export async function check() {
     try { const r = await fetch(`http://${host}:${port}/api/hello`, { signal: AbortSignal.timeout(2000) }); return (await r.json())?.app === "docugate-remote"; }
     catch { return false; }
   };
-  const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i.address);
+  const ips = lanIps();
   const out = { port, running: await hello("127.0.0.1"), addresses: [], firewall: null, platform: process.platform };
   for (const ip of ips) out.addresses.push({ ip, answers: await hello(ip), wide: !ip.startsWith("192.168.") });
   if (process.platform === "linux") {
@@ -344,8 +350,7 @@ http.createServer(async (req, res) => {
     json(res, 500, { error: String(e.message ?? e) });
   }
 }).listen(PORT, "0.0.0.0", () => {
-  const ips = Object.values(os.networkInterfaces()).flat()
-    .filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i.address);
+  const ips = lanIps();
   console.log(`DocuGate Remote is running as "${NAME}". In the app, tap Connect your PC and pick it.`);
   console.log(`  (in a browser on the same Wi-Fi: ${ips.map((ip) => `http://${ip}:${PORT}`).join("  ")})`);
   console.log("Anyone on this Wi-Fi with your password can talk to your agents. Ctrl+C stops it.");
