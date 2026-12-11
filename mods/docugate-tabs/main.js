@@ -154,7 +154,7 @@ export default class Tabs extends View {
       .when(Boolean(goalsBlock), el => el.child(h_flex().id("agents-goals").h(26).px(8).flex_none().items_center().rounded(6)
         .text_size(12).bg(goalsBlock?.hidden ? t.chrome : t.selected).text_color(goalsBlock?.hidden ? t.muted : t.foreground)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click(() => run("layout.toggle", { id: goalsBlock.id })).child("Agents goals")))
+        .on_click(() => run("layout.toggle", { id: goalsBlock.id })).child("Docu tabs")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/docugate-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/docugate-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/docugate-tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

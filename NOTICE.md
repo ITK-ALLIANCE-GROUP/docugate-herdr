@@ -3,7 +3,7 @@
 `mods/docugate-chrome` and `mods/docugate-tabs` are modified copies of Herdr's shipped
 `workspace-chrome` and `tabs` mods (github.com/herdrdev/herdr-app, Apache License 2.0,
 https://www.apache.org/licenses/LICENSE-2.0). Changes: the DocuGate name and icon in the
-sidebar, the window title, and an "Agents goals" button in the tab bar. Their icons are Herdr's.
+sidebar, the window title, and an "Docu tabs" button in the tab bar. Their icons are Herdr's.
 The `layouts/docugate.json` layout is based on a Herdr layout.
 
 DocuGate is not made by or affiliated with Herdr. "Herdr" is the name of their app;

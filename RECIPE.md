@@ -35,7 +35,7 @@ answer, send messages and photos, and open or close agents. To stop it, run
 
 - **Sidebar, top (46px):** the DocuGate icon (20px, navy square, rounded 5px) and "DocuGate" in
   semibold, then search and hide-sidebar buttons. Spaces and agents below, as in Herdr's layout.
-- **Tab bar:** the usual tabs, `+`, Files, Changes, then **Agents goals** (12px, 26px tall,
+- **Tab bar:** the usual tabs, `+`, Files, Changes, then **Docu tabs** (12px, 26px tall,
   selected background while the Goals panel is open).
 - **Goals panel (right, 320px):**
   - Header row (28px): the DocuGate glyph (18px, tinted with the text colour), "Goals" (13px
@@ -61,7 +61,7 @@ answer, send messages and photos, and open or close agents. To stop it, run
   a first message asking it to reorder the goals by money, due dates and blockers, keeping every
   line as written, and to edit only after approval.
 - `›` shrinks the panel to the strip (stored in the mod's localStorage); `‹` brings it back.
-  **Agents goals** and Alt+G show or hide the panel block (`layout.toggle {id: "goals"}`).
+  **Docu tabs** and Alt+G show or hide the panel block (`layout.toggle {id: "goals"}`).
 
 ## Built from
 
@@ -74,7 +74,7 @@ answer, send messages and photos, and open or close agents. To stop it, run
   Uses `focused`, `spaces`, `exec`, `readTextFile`, `watchFolder`, `layout`, `run("tab.new")`,
   `run("layout.resize")`, `theme`.
 - `mods/docugate-chrome`, `mods/docugate-tabs`: copies of the shipped `workspace-chrome` and
-  `tabs` with the brand, `setWindowTitle("DocuGate")`, and the Agents goals button (see NOTICE.md).
+  `tabs` with the brand, `setWindowTitle("DocuGate")`, and the Docu tabs button (see NOTICE.md).
 
 ## Watch out
 
@@ -88,5 +88,5 @@ answer, send messages and photos, and open or close agents. To stop it, run
 - `herdr-app check` passes for each of the three mods.
 - With a terminal focused in a repo that has goals.md, the panel shows its goals and counts, and
   saving goals.md updates them.
-- Agents goals, Alt+G, `›` and `‹` show, hide, shrink and restore the panel.
+- Docu tabs, Alt+G, `›` and `‹` show, hide, shrink and restore the panel.
 - Prioritise opens a Claude tab in plan mode in that project.
