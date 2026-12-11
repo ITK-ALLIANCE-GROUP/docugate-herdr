@@ -1,0 +1,30 @@
+# Every pull request: the tests run on Linux, and the version stays ours to raise.
+# Installs update themselves when mods/docugate/VERSION goes up, so only a maintainer may change it.
+name: PR check
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Tests
+        run: |
+          node mods/docugate/goals.test.mjs
+          node mods/docugate/alarms.test.mjs
+      - name: VERSION is raised by maintainers only
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          ROLE: ${{ github.event.pull_request.author_association }}
+        run: |
+          if git diff --name-only "$BASE" HEAD | grep -qx 'mods/docugate/VERSION'; then
+            case "$ROLE" in OWNER|MEMBER) echo "VERSION changed by a maintainer: ok" ;;
+              *) echo "::error::Leave mods/docugate/VERSION alone: raising it ships the change to every install. A maintainer raises it after merging."; exit 1 ;;
+            esac
+          fi
