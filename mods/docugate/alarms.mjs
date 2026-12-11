@@ -63,7 +63,7 @@ function openBrowser(url) {
 }
 
 /** The same browser sign-in as `docugate login`: a one-off local callback, the token saved with owner-only rights. */
-export function login({ open = openBrowser, timeoutMs = 5 * 60 * 1000 } = {}) {
+export function login({ open = openBrowser, timeoutMs = 5 * 60 * 1000, linkFile = null } = {}) {
   const state = randomBytes(24).toString("base64url");
   return new Promise((done) => {
     const server = createServer((req, res) => {
@@ -78,7 +78,15 @@ export function login({ open = openBrowser, timeoutMs = 5 * 60 * 1000 } = {}) {
       done({ ok: true });
     });
     const timer = setTimeout(() => { server.close(); done({ error: "timed_out" }); }, timeoutMs);
-    server.listen(0, "127.0.0.1", () => open(`${BASE}/api/auth/cli?port=${server.address().port}&state=${state}`));
+    // The link is also left in linkFile (owner-only) while it waits, so the panel can offer to copy it
+    // when no browser opens. It is removed once the sign-in ends either way.
+    const forget = () => { if (linkFile) rmSync(linkFile, { force: true }); };
+    server.on("close", forget);
+    server.listen(0, "127.0.0.1", () => {
+      const url = `${BASE}/api/auth/cli?port=${server.address().port}&state=${state}`;
+      if (linkFile) { mkdirSync(join(linkFile, ".."), { recursive: true }); writeFileSync(linkFile, url, { mode: 0o600 }); }
+      open(url);
+    });
   });
 }
 
@@ -121,7 +129,7 @@ export function foldersOf(root) {
 
 export async function main([action, ...args]) {
   if (action === "status") return { signedIn: !!token() };
-  if (action === "login") return token() ? { ok: true } : login();
+  if (action === "login") return token() ? { ok: true } : login({ linkFile: args[0] ? join(args[0], "login-link.txt") : null });
   // Only DocuGate's own pages: the path is put after the site's address.
   if (action === "open") { openBrowser(`${BASE}${/^\/[\w\/-]*$/.test(args[0] ?? "") ? args[0] : "/dashboard"}`); return { ok: true }; }
   if (action === "workspace") {

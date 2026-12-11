@@ -32,7 +32,11 @@ export default class DocuGate extends View {
     if (checking()) return;
     this.refreshAlarms(cx);
     // Cheap: only compares the focused folder; exec runs when it changes.
-    cx.timer.every(1000, (cx) => this.follow(cx));
+    cx.timer.every(1000, (cx) => {
+      this.follow(cx);
+      // While signing in, pick up the link the helper left, for "Copy the link".
+      if (this.loggingIn && !this.loginLink) readTextFile(`${appHome()}/data/docugate/login-link.txt`).then((l) => { if (l && this.loggingIn) { this.loginLink = l.trim(); cx.notify(); } }).catch(() => {});
+    });
     // The schedule: timers only run while Herdr is open, so on open anything overdue shows at once.
     cx.timer.every(60_000, (cx) => { this.remind(); this.refreshAlarms(cx); });
     // A click on a reminder sends "docugate.run-<check>": open the agent and count it as run.
@@ -113,8 +117,9 @@ export default class DocuGate extends View {
   startLogin(cx) {
     if (this.loggingIn) return;
     this.loggingIn = true; this.loginNote = null; cx.notify();
-    this.alarms("login").then((r) => {
-      this.loggingIn = false;
+    this.loginLink = null; this.loginCopied = false;
+    this.alarms("login", `${appHome()}/data/docugate`).then((r) => {
+      this.loggingIn = false; this.loginLink = null;
       this.loginNote = r.ok ? null : r.error === "timed_out" ? "The sign-in timed out. Try again." : "Could not sign in. Try again.";
       return this.refreshAlarms(cx);
     });
@@ -549,9 +554,14 @@ export default class DocuGate extends View {
       .child(div().id("sign-in").w_full().h(36).flex().items_center().justify_center().rounded(8)
         .bg(this.loggingIn ? t.raised : t.solid).text_color(this.loggingIn ? t.muted : t.solid_foreground).text_size(13).font_semibold()
         .hover((st) => st.opacity(0.92)).on_click((_e, cx) => this.startLogin(cx))
-        .child(this.loggingIn ? "Finish signing in in your browser..." : "Sign in with GitHub"))
+        .child(this.loggingIn ? "Finish signing in in your browser..." : "Sign in"))
+      .when(this.loggingIn && !!this.loginLink, (el) => el.child(v_flex().w_full().gap(6).items_center()
+        .child(div().text_size(12).text_color(t.muted).text_center().child("Browser didn't open? Copy the link and paste it into your browser."))
+        .child(div().id("copy-link").h(28).px(12).flex().items_center().rounded(6).bg(t.raised).text_size(12).text_color(t.foreground)
+          .hover((st) => st.opacity(0.9)).on_click((_e, cx) => { cx.write_to_clipboard(this.loginLink); this.loginCopied = true; cx.notify(); })
+          .child(this.loginCopied ? "Copied" : "Copy the link"))))
       .when(!!this.loginNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.loginNote)))
-      .child(div().text_size(11).text_color(t.dim).text_center().child("Opens your browser. Your terminals work without signing in."));
+      .child(div().text_size(11).text_color(t.dim).text_center().child("Opens your browser: GitHub or Google. Your terminals work without signing in."));
   }
 
   // Leak alarms: alarm keys per .env file (the point), and which .env files are exposed already. Never shows a key.

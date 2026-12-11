@@ -14,8 +14,8 @@ terminal's folder to find the project and reads `goals.md`, `features.md`, `chec
 Its buttons open a new tab running `claude --permission-mode plan`. Adding or removing an item in a
 Code quality check writes `checks.md` at the project root.
 
-**Docu tabs needs a DocuGate account and reaches trydocugate.site.** Sign in with GitHub opens your
-browser and comes back to a one-off local address, which saves a token in
+**Docu tabs needs a DocuGate account and reaches trydocugate.site.** Sign in opens your browser
+(GitHub or Google; if it does not open, Copy the link puts the sign-in address on the clipboard) and comes back to a one-off local address, which saves a token in
 `~/.docugate/credentials.json` (the same sign-in as `docugate login`). Opened signed out, DocuGate
 shows Docu tabs with its sign-in screen once; terminals work either way. The header shows your
 GitHub picture (saved in `data/docugate/avatar.png`); it and the cog open **Settings**: your account
