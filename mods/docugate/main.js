@@ -77,13 +77,30 @@ export default class DocuGate extends View {
   // Leak alarm keys go through alarms.mjs: it holds the sign-in and the keys, and prints only names and last 4.
   async alarms(...args) {
     try {
-      const r = await exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: 20000 });
+      // Sign-in waits for the browser, up to 5 minutes; everything else is quick.
+      const r = await exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: args[0] === "login" ? 320000 : 20000 });
       return JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}");
     } catch { return { error: "helper_failed" }; }
   }
 
   refreshAlarms(cx) {
-    return this.alarms("status").then(async (r) => { this.signedIn = r.signedIn; this.alarmList = this.signedIn ? await this.alarms("list") : null; cx.notify(); });
+    return this.alarms("status").then(async (r) => {
+      this.signedIn = r.signedIn; this.alarmList = this.signedIn ? await this.alarms("list") : null;
+      // Who is signed in, for the profile button; the picture is fetched once per start.
+      if (this.signedIn && !this.me) { const m = await this.alarms("me", `${appHome()}/data/docugate`); this.me = m.user ?? null; if (m.error === "signed_out") this.signedIn = false; }
+      if (!this.signedIn) this.me = null;
+      cx.notify();
+    });
+  }
+
+  startLogin(cx) {
+    if (this.loggingIn) return;
+    this.loggingIn = true; this.loginNote = null; cx.notify();
+    this.alarms("login").then((r) => {
+      this.loggingIn = false;
+      this.loginNote = r.ok ? null : r.error === "timed_out" ? "The sign-in timed out. Try again." : "Could not sign in. Try again.";
+      return this.refreshAlarms(cx);
+    });
   }
 
   addAlarm(value, cx) {
@@ -202,7 +219,15 @@ export default class DocuGate extends View {
     const buttons = (list) => !local ? null : h_flex().gap(6).flex_wrap().children(list.map(([key, label, task]) => button(key, label, () => ask(label, task))));
 
     // A home list of sections; each opens full-panel with a back arrow. New sections are new rows, not narrower tabs.
-    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"], ["ideas", "Ideas"], ["leaks", "Leak alarms"]];
+    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"], ["ideas", "Ideas"], ["leaks", "Leak alarms"],
+      ["harness", "Harness"], ["memory", "Memory"], ["tools", "Tools"], ["savers", "Token savers"]];
+    // The agent kit: the team's vetted, pinned picks (stack.md), one group each. Not built yet; the rows say so.
+    const KIT = {
+      harness: ["How your agents work: harnesses, skills, design skills", "Skills and harnesses like superpowers, GStack, Taste skill and Anthropic's skills"],
+      memory: ["Context shared with your team, not just your sessions", "Shared goals, features and docs today; session memory tools listed beside them"],
+      tools: ["Tools your agents use: browser, GitHub, docs", "Scripts and MCP servers the team shares, pinned and checked by the agent before they run"],
+      savers: ["Use fewer tokens, measured on your repo", "Ponytail, RTK and others, each with what it saved when we measured it"],
+    };
     const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
     const overdue = CHECKS.filter((c) => { const d = dueAt(this.every(c), this.lastRun(c), this.hour()); return d != null && Date.now() >= d; });
@@ -215,8 +240,20 @@ export default class DocuGate extends View {
       .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(tab === "quality" && this.qualitySettings ? "When checks run" : title ?? "Docu tabs"))
       .when(tab === "quality", (el) => el.child(iconButton("settings", icon("cog", this.qualitySettings ? t.foreground : t.muted, 14),
         (_e, cx) => { this.qualitySettings = !this.qualitySettings; cx.notify(); }).tooltip("When checks run")))
+      .when(!!this.me, (el) => el.child(div().id("profile").size(24).rounded(12).overflow_hidden().flex().items_center().justify_center()
+        .bg(t.accent).text_color(t.solid_foreground ?? t.background).text_size(11).font_semibold().cursor_pointer()
+        .on_click((_e, cx) => { this.profileOpen = !this.profileOpen; cx.notify(); }).tooltip(this.me?.name || this.me?.login || "Account")
+        .child(this.me?.login ? image(`data/docugate/avatar.png`).size(24).rounded(12) : (this.me?.name || "?").slice(0, 1).toUpperCase())))
       .child(iconButton("collapse", icon("sidebar", t.muted, 14), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
-    const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
+    const menuRow = (key, label, onClick) => div().id(key).h(30).px(8).flex().items_center().rounded(6).text_size(12).text_color(t.foreground)
+      .hover((st) => st.bg(t.hover)).on_click(onClick).child(label);
+    const profile = !this.profileOpen || !this.me ? null : v_flex().gap(2).p(8).rounded(10).bg(t.background).border_1().border_color(t.border)
+      .child(v_flex().px(8).py(6).gap(2)
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).truncate().child(this.me.name || this.me.login || "Signed in"))
+        .child(div().text_size(12).text_color(t.muted).truncate().child([this.me.email, this.me.plan && `${this.me.plan} plan`].filter(Boolean).join(" · "))))
+      .child(menuRow("p-dash", "Open the dashboard", () => { this.alarms("open", "/dashboard"); }))
+      .child(menuRow("p-out", "Sign out of this computer", (_e, cx) => { this.profileOpen = false; this.alarms("logout").then(() => this.refreshAlarms(cx)); }));
+    const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).when(!!profile, (el) => el.child(profile)).children(children.filter(Boolean));
 
     // No DocuGate account on this computer: the sign-in card, nothing else. Unknown (still checking) shows the panel.
     if (this.signedIn === false) return page(this.signIn(t));
@@ -251,17 +288,29 @@ export default class DocuGate extends View {
         goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
         features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
         quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
+        harness: KIT.harness[0], memory: KIT.memory[0], tools: KIT.tools[0], savers: KIT.savers[0],
         leaks: firedKeys ? `${firedKeys} alarm key${firedKeys > 1 ? "s" : ""} fired: rotate now` : leakSummary(this.env),
         ideas: !this.ideas ? "Not set up" : this.ideas.ranked.length ? `${this.ideas.ranked.length} ranked · top: ${this.ideas.ranked[0].idea}` : "No ideas yet",
       };
-      return page(v_flex().gap(2).children(SECTIONS.map(([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
+      const row = ([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
         .hover((st) => st.bg(t.hover)).on_click((_e, cx) => setTab(key, cx))
+        .child(div().size(30).rounded(8).bg(t.background).flex().items_center().justify_center().flex_none()
+          .child(icon(`s-${key}`, KIT[key] ? t.muted : t.foreground, 15)))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().text_size(13).font_semibold().text_color(t.foreground).child(label))
           .child(div().truncate().text_size(12).text_color(warn(key) ? t.accent : t.muted).child(about[key])))
         .when(warn(key), (el) => el.child(div().size(6).rounded(3).bg(t.accent)))
-        .child(icon("chevron", t.dim, 12)))));
+        .child(icon("chevron", t.dim, 12));
+      const group = (title) => div().pt(10).pb(4).px(10).text_size(11).font_semibold().text_color(t.dim).child(title);
+      return page(v_flex().gap(2)
+        .child(group("This project")).children(SECTIONS.filter(([k]) => !KIT[k]).map(row))
+        .child(group("Agent kit")).children(SECTIONS.filter(([k]) => KIT[k]).map(row)));
     }
+
+    if (KIT[tab]) return page(v_flex().gap(10).p(12).rounded(8).bg(t.background)
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Coming soon"))
+      .child(div().text_size(12).text_color(t.muted).child(KIT[tab][1]))
+      .child(div().text_size(12).text_color(t.muted).child("Your team picks them once in stack.md; everyone gets the same, each pinned and checked before it runs.")));
 
     if (tab === "quality") return page(this.quality(t, icon, buttons, overdue));
     if (tab === "leaks") return page(buttons([["find-leaks", "Find leaked keys", FIND_LEAKS]]), this.leaksView(t, icon));
@@ -409,16 +458,28 @@ export default class DocuGate extends View {
       }));
   }
 
-  // Docu tabs needs a DocuGate account. Sign-in runs the published CLI's login in a tab (browser, then back).
+  // Docu tabs needs a DocuGate account. Sign-in opens the browser (GitHub) and comes back by itself.
   signIn(t) {
-    const small = (key, label, onClick) => div().id(key).h(28).px(10).flex().items_center().rounded(6).bg(t.raised).text_size(12)
-      .text_color(t.foreground).hover((s) => s.opacity(0.9)).on_click(onClick).child(label);
-    return v_flex().gap(10).p(12).rounded(8).bg(t.background)
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Sign in to DocuGate"))
-      .child(div().text_size(12).text_color(t.muted).child("Docu tabs works with your DocuGate account: your goals and checks beside your agents, and leak alarm keys that email you when someone tries them. Free to start."))
-      .child(h_flex().gap(6)
-        .child(small("sign-in", "Sign in", () => run("tab.new", { name: "DocuGate sign-in", folder: this.root ?? undefined, argv: ["npx", "-y", "docugate@0.5.0", "login"] })))
-        .child(small("check-in", "I've signed in", (_e, cx) => { this.refreshAlarms(cx); })));
+    const icon = (name, color, size) => svg(`mods/docugate/${name}.svg`).size(size).flex_none().text_color(color);
+    const point = (text) => h_flex().gap(8).items_start()
+      .child(div().pt(2).child(icon("done", t.accent, 12)))
+      .child(div().flex_1().text_size(12).text_color(t.muted).child(text));
+    return v_flex().gap(16).pt(28).px(8).items_center()
+      .child(div().size(52).rounded(14).bg(t.background).border_1().border_color(t.border).flex().items_center().justify_center()
+        .child(icon("mark", t.foreground, 28)))
+      .child(v_flex().gap(6).items_center()
+        .child(div().text_size(17).font_semibold().text_color(t.foreground).child("Sign in to DocuGate"))
+        .child(div().text_size(12).text_color(t.muted).text_center().child("Docu tabs works with your DocuGate account. Free to start.")))
+      .child(v_flex().gap(8).w_full().p(12).rounded(10).bg(t.background)
+        .child(point("Goals, features and code checks beside your agents"))
+        .child(point("Leak alarm keys that tell you when your keys leak"))
+        .child(point("The same goals on the dashboard and on your phone")))
+      .child(div().id("sign-in").w_full().h(36).flex().items_center().justify_center().rounded(8)
+        .bg(this.loggingIn ? t.raised : t.solid).text_color(this.loggingIn ? t.muted : t.solid_foreground).text_size(13).font_semibold()
+        .hover((st) => st.opacity(0.92)).on_click((_e, cx) => this.startLogin(cx))
+        .child(this.loggingIn ? "Finish signing in in your browser..." : "Sign in with GitHub"))
+      .when(!!this.loginNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.loginNote)))
+      .child(div().text_size(11).text_color(t.dim).text_center().child("Opens your browser. Your terminals work without signing in."));
   }
 
   // Leak alarms: alarm keys per .env file (the point), and which .env files are exposed already. Never shows a key.

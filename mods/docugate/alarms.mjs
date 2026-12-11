@@ -2,11 +2,17 @@
 // ~/.docugate/credentials.json and talks to trydocugate.site. It prints JSON with names and last 4 characters
 // only: an alarm key never reaches the panel, a command line or the screen.
 //   status                        -> { signedIn }
+//   login                         -> signs in through the browser (GitHub), saves the token -> { ok }
+//   me <saveDir>                  -> { user: { name, login, email, plan } }, and the GitHub picture saved as <saveDir>/avatar.png
+//   logout                        -> forgets the token on this computer
 //   list                          -> { alarms, mail }
 //   add <root> <file> <name>      -> makes a key and appends NAME=key to <root>/<file>
 //   test <root> <file> <name>     -> tries the key in that file against DocuGate, as a thief would
 //   remove <id>
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,8 +53,52 @@ async function api(path, init = {}) {
   return res.ok ? body : { error: body.error ?? `http_${res.status}` };
 }
 
+function openBrowser(url) {
+  // Not `cmd /c start`: cmd cuts the URL at `&`. rundll32 hands it over untouched.
+  const [cmd, args] = process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+    : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+}
+
+/** The same browser sign-in as `docugate login`: a one-off local callback, the token saved with owner-only rights. */
+export function login({ open = openBrowser, timeoutMs = 5 * 60 * 1000 } = {}) {
+  const state = randomBytes(24).toString("base64url");
+  return new Promise((done) => {
+    const server = createServer((req, res) => {
+      const u = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (u.pathname !== "/callback") return res.writeHead(404).end();
+      const finish = `${BASE}/api/auth/cli/done`, t = u.searchParams.get("token") ?? "";
+      if (u.searchParams.get("state") !== state || !t.startsWith("dg_cli_")) return res.writeHead(302, { Location: `${finish}?error=state` }).end();
+      res.writeHead(302, { Location: finish }).end();
+      clearTimeout(timer); server.close();
+      mkdirSync(join(CREDS, ".."), { recursive: true });
+      writeFileSync(CREDS, JSON.stringify({ token: t }) + "\n", { mode: 0o600 });
+      done({ ok: true });
+    });
+    const timer = setTimeout(() => { server.close(); done({ error: "timed_out" }); }, timeoutMs);
+    server.listen(0, "127.0.0.1", () => open(`${BASE}/api/auth/cli?port=${server.address().port}&state=${state}`));
+  });
+}
+
 export async function main([action, ...args]) {
   if (action === "status") return { signedIn: !!token() };
+  if (action === "login") return token() ? { ok: true } : login();
+  // Only DocuGate's own pages: the path is put after the site's address.
+  if (action === "open") { openBrowser(`${BASE}${/^\/[\w\/-]*$/.test(args[0] ?? "") ? args[0] : "/dashboard"}`); return { ok: true }; }
+  if (action === "logout") { rmSync(CREDS, { force: true }); return { ok: true }; }
+  if (action === "me") {
+    const r = await api("/auth/session");
+    const u = r.user;
+    if (!u) return r.error ? r : { error: "signed_out" };
+    if (args[0] && /^https:\/\/avatars\.githubusercontent\.com\//.test(u.avatarUrl ?? "")) {
+      // Only GitHub's own picture host: the file lands in the app's data folder, where the panel can show it.
+      try {
+        const res = await fetch(`${u.avatarUrl}${u.avatarUrl.includes("?") ? "&" : "?"}s=64`, { signal: AbortSignal.timeout(10000) });
+        if (res.ok) { mkdirSync(args[0], { recursive: true }); writeFileSync(join(args[0], "avatar.png"), Buffer.from(await res.arrayBuffer())); }
+      } catch {}
+    }
+    return { user: { name: u.name, login: u.githubLogin, email: u.email, plan: u.plan } };
+  }
   if (action === "list") return api("/alarms");
   if (action === "remove") return api(`/alarms/${encodeURIComponent(args[0] ?? "")}`, { method: "DELETE" });
   const [root, file, name] = args;

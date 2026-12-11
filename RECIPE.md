@@ -14,8 +14,11 @@ terminal's folder to find the project and reads `goals.md`, `features.md`, `chec
 Its buttons open a new tab running `claude --permission-mode plan`. Adding or removing an item in a
 Code quality check writes `checks.md` at the project root.
 
-**Docu tabs needs a DocuGate account and reaches trydocugate.site.** Signing in runs
-`npx -y docugate@0.5.0 login` in a tab, which saves a token in `~/.docugate/credentials.json`.
+**Docu tabs needs a DocuGate account and reaches trydocugate.site.** Sign in with GitHub opens your
+browser and comes back to a one-off local address, which saves a token in
+`~/.docugate/credentials.json` (the same sign-in as `docugate login`). Opened signed out, DocuGate
+shows Docu tabs with its sign-in screen once; terminals work either way. The header shows your
+GitHub picture (saved in `data/docugate/avatar.png`), with Open the dashboard and Sign out.
 `mods/docugate/alarms.mjs` (run with `node`) reads that token, lists and makes your leak alarm keys
 at trydocugate.site, and appends an alarm key as one new line (`NAME=key`) to a `.env` file you pick.
 It never changes or removes an existing line, refuses a name already in the file, and prints only
@@ -50,7 +53,9 @@ answer, send messages and photos, and open or close agents. To stop it, run
 - **Tab bar:** the usual tabs, `+`, then Files, Changes and **Docu tabs** (Flex mark + label),
   then the window buttons, always at the far right. One side panel shows one of the three.
 - **Docu tabs (side panel card, 368px, 10px corners, 1px border, like Files):**
-  - Home: the glyph and "Docu tabs", then one 52px row per section (title 13px semibold, a
+  - Home: two groups, **This project** (Goals, Features, Code quality, Ideas, Leak alarms) and
+    **Agent kit** (Harness, Memory, Tools, Token savers: "Coming soon" for now), each row with a
+    Streamline Flex icon. Before that: the glyph and "Docu tabs", then one 52px row per section (title 13px semibold, a
     one-line summary 12px muted, a chevron): Goals ("Now: <goal>"), Features ("13 features,
     17 items left"), Code quality ("Nothing due", or what is due, in the accent colour with a dot).
   - A section: `‹` back, its title, and a sidebar icon that closes the panel.

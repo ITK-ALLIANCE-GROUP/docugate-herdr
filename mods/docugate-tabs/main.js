@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, checking } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, checking, exec, appHome, notify } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -32,6 +32,12 @@ export default class Tabs extends View {
     this.pressed = null;
     // Alt+G ("docugate-tabs:docu" in keys.json): open Docu tabs in the side panel, or close it.
     if (!checking()) cx.spawn(async () => { for (;;) { if (await nextCommand() === "docu") togglePanel("goals"); } });
+    // DocuGate: opened signed out, show Docu tabs (its sign-in screen) once and say so. Terminals stay usable.
+    if (!checking()) exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, "status"], { timeout: 20000 }).then((r) => {
+      if (JSON.parse(r.stdout.trim() || "{}").signedIn !== false) return;
+      run("layout.select", { stack: "panel-body", child: "goals" }); run("layout.show", { id: "panel" });
+      notify({ title: "Sign in to DocuGate", body: "Docu tabs needs your DocuGate account. It's free to start.", level: "info" });
+    }).catch(() => {});
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
