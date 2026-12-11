@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand } from "herdr";
+import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand, appHome } from "herdr";
 import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
 import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
 
@@ -26,12 +26,15 @@ export default class DocuGate extends View {
     this.checksText = null; // checks.md as read, or null when the project has none
     this.adding = InputState.new({ placeholder: "Add something to check, then Enter" });
     this.adding.on("submit", (_e, cx) => { this.addItem(this.adding.value()).then(() => cx.notify()); });
+    this.alarmName = InputState.new({ placeholder: "Name, e.g. STRIPE_LIVE_KEY, then Enter" });
+    this.alarmName.on("submit", (_e, cx) => { this.addAlarm(this.alarmName.value(), cx); });
     this.follow(cx);
     if (checking()) return;
+    this.refreshAlarms(cx);
     // Cheap: only compares the focused folder; exec runs when it changes.
     cx.timer.every(1000, (cx) => this.follow(cx));
     // The schedule: timers only run while Herdr is open, so on open anything overdue shows at once.
-    cx.timer.every(60_000, (cx) => { this.remind(); cx.notify(); });
+    cx.timer.every(60_000, (cx) => { this.remind(); this.refreshAlarms(cx); });
     // A click on a reminder sends "docugate.run-<check>": open the agent and count it as run.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -69,6 +72,32 @@ export default class DocuGate extends View {
     if (!check || !item || !this.root || location().on) return;
     this.adding.set_value("");
     await this.saveItems(check, [...this.items(check), item]);
+  }
+
+  // Leak alarm keys go through alarms.mjs: it holds the sign-in and the keys, and prints only names and last 4.
+  async alarms(...args) {
+    try {
+      const r = await exec("node", [`${appHome()}/mods/docugate/alarms.mjs`, ...args], { timeout: 20000 });
+      return JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}");
+    } catch { return { error: "helper_failed" }; }
+  }
+
+  refreshAlarms(cx) {
+    return this.alarms("status").then(async (r) => { this.signedIn = r.signedIn; this.alarmList = this.signedIn ? await this.alarms("list") : null; cx.notify(); });
+  }
+
+  addAlarm(value, cx) {
+    const name = value.trim().toUpperCase(), file = this.openEnv;
+    if (!name || !file || !this.root || location().on || this.alarmBusy) return;
+    this.alarmBusy = true; this.alarmNote = null; cx.notify();
+    this.alarms("add", this.root, file, name).then((r) => {
+      const why = { name_taken: `${name} is already in ${file}.`, invalid_name: "Use capitals, digits and _ (like STRIPE_LIVE_KEY).", public_name: "That name would end up in a public build, or our own CLI reads it. Pick another.",
+        signed_out: "Sign in to DocuGate first.", alarm_limit: "You have 20 alarm keys, the most there can be.", write_failed: "Could not write the file, so the key was deleted again.", no_file: `${file} is gone.` };
+      this.alarmNote = r.ok ? `Added ${name} to ${file}. Commit nothing: it stays as secret as the keys beside it.` : why[r.error] ?? `Could not add it (${r.error}).`;
+      if (r.ok) this.alarmName.set_value("");
+      this.alarmBusy = false;
+      return this.refreshAlarms(cx);
+    });
   }
 
   runCheck(check) {
@@ -189,6 +218,9 @@ export default class DocuGate extends View {
       .child(iconButton("collapse", icon("sidebar", t.muted, 14), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
     const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 
+    // No DocuGate account on this computer: the sign-in card, nothing else. Unknown (still checking) shows the panel.
+    if (this.signedIn === false) return page(this.signIn(t));
+
     // First run: no goals.md and no features.md here. One screen sets up whichever files are picked.
     if (local && !this.goals && !this.features) {
       const FILES = ["goals.md", "features.md", "DESIGN.md"];
@@ -211,14 +243,15 @@ export default class DocuGate extends View {
       const left = (file) => (file?.goals ?? []).flatMap((g) => g.criteria).filter((c) => !c.done).length;
       const nowGoal = this.goals?.goals.find((g) => g.criteria.some((c) => !c.done));
       const exposed = (this.env ?? []).filter((f) => f.state !== "ignored" || f.history).length;
-      const warn = (key) => (key === "quality" && overdue.length > 0) || (key === "leaks" && exposed > 0);
+      const firedKeys = (this.alarmList?.alarms ?? []).filter((a) => a.fired).length;
+      const warn = (key) => (key === "quality" && overdue.length > 0) || (key === "leaks" && (exposed > 0 || firedKeys > 0));
       const leakSummary = (env) => env == null ? "Not a git repo" : !env.length ? "No .env files found"
         : exposed ? `${exposed} .env file${exposed > 1 ? "s" : ""} exposed` : `${env.length} .env file${env.length > 1 ? "s" : ""}, all ignored by git`;
       const about = {
         goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
         features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
         quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
-        leaks: leakSummary(this.env),
+        leaks: firedKeys ? `${firedKeys} alarm key${firedKeys > 1 ? "s" : ""} fired: rotate now` : leakSummary(this.env),
         ideas: !this.ideas ? "Not set up" : this.ideas.ranked.length ? `${this.ideas.ranked.length} ranked · top: ${this.ideas.ranked[0].idea}` : "No ideas yet",
       };
       return page(v_flex().gap(2).children(SECTIONS.map(([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
@@ -376,29 +409,68 @@ export default class DocuGate extends View {
       }));
   }
 
-  // Leak alarms: what is exposed now (.env files by git state), and the alarm keys to come. Never shows a value.
+  // Docu tabs needs a DocuGate account. Sign-in runs the published CLI's login in a tab (browser, then back).
+  signIn(t) {
+    const small = (key, label, onClick) => div().id(key).h(28).px(10).flex().items_center().rounded(6).bg(t.raised).text_size(12)
+      .text_color(t.foreground).hover((s) => s.opacity(0.9)).on_click(onClick).child(label);
+    return v_flex().gap(10).p(12).rounded(8).bg(t.background)
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Sign in to DocuGate"))
+      .child(div().text_size(12).text_color(t.muted).child("Docu tabs works with your DocuGate account: your goals and checks beside your agents, and leak alarm keys that email you when someone tries them. Free to start."))
+      .child(h_flex().gap(6)
+        .child(small("sign-in", "Sign in", () => run("tab.new", { name: "DocuGate sign-in", folder: this.root ?? undefined, argv: ["npx", "-y", "docugate@0.5.0", "login"] })))
+        .child(small("check-in", "I've signed in", (_e, cx) => { this.refreshAlarms(cx); })));
+  }
+
+  // Leak alarms: alarm keys per .env file (the point), and which .env files are exposed already. Never shows a key.
   leaksView(t, icon) {
+    const local = !!this.root && !location().on;
     const say = { tracked: "In git: everyone with the repo has these keys. Rotate them.",
       open: "Not in .gitignore: one git add away from being committed.", ignored: "Ignored by git." };
     const env = this.env;
+    const list = this.alarmList?.alarms ?? [];
+    const project = (this.root ?? "").split(/[\\/]/).pop();
+    const inFile = (f) => list.filter((a) => a.project === project && a.file === f);
+    const fired = list.filter((a) => a.fired && a.project === project);
+    const small = (key, label, onClick) => div().id(key).h(24).px(8).flex().items_center().rounded(6).bg(t.raised).text_size(12)
+      .text_color(t.foreground).hover((s) => s.opacity(0.9)).on_click(onClick).child(label);
+    if (!this.signedIn) return this.signIn(t);
     return v_flex().gap(14)
-      .child(v_flex().gap(6)
+      .when(fired.length > 0, (el) => el.child(div().p(10).rounded(8).bg(t.background).border_1().border_color(t.accent).text_size(12).text_color(t.accent)
+        .child(`${fired.length} alarm key${fired.length > 1 ? "s have" : " has"} fired. Someone has the keys in ${[...new Set(fired.map((a) => a.file))].join(", ")}: rotate every real key there now.`)))
+      .when(this.alarmList?.mail === false, (el) => el.child(div().text_size(12).text_color(t.accent).child("Alert emails are off on the server: a fired alarm shows here and on the dashboard only.")))
+      .when(!!this.alarmList?.error, (el) => el.child(div().text_size(12).text_color(t.accent).child(`Could not load your alarm keys (${this.alarmList.error}).`)))
+      .when(!!this.alarmNote, (el) => el.child(div().text_size(12).text_color(t.muted).child(this.alarmNote)))
+      .child(v_flex().gap(4)
         .child(div().text_size(12).font_semibold().text_color(t.muted).child(".env files"))
         .when(env == null, (el) => el.child(div().text_size(12).text_color(t.muted).child("This folder is not a git repo, so nothing was checked.")))
         .when(env != null && !env.length, (el) => el.child(div().text_size(12).text_color(t.muted).child("No .env files found (templates like .env.example are left out).")))
         .children((env ?? []).map((f, i) => {
-          const bad = f.state !== "ignored" || f.history;
-          return h_flex().id(`env${i}`).gap(10).items_start().px(6).py(6)
-            .child(div().pt(1).child(icon(bad ? "open" : "done", bad ? t.accent : t.muted, 12)))
-            .child(v_flex().flex_1().min_w(0).gap(2)
-              .child(div().text_size(13).text_color(t.foreground).truncate().child(f.path))
-              .child(div().text_size(12).text_color(bad ? t.accent : t.muted).child(say[f.state]))
-              .when(f.history, (el) => el.child(div().text_size(12).text_color(t.accent).child("It was committed before, so old commits still hold its keys. Rotate them."))));
+          const bad = f.state !== "ignored" || f.history, open = this.openEnv === f.path, keys = inFile(f.path);
+          return v_flex().gap(6).px(6).py(6).rounded(8).when(open, (el) => el.bg(t.background))
+            .child(h_flex().id(`env${i}`).gap(10).items_start().cursor_pointer()
+              .on_click((_e, cx) => { this.openEnv = open ? null : f.path; this.alarmNote = null; cx.notify(); })
+              .child(div().pt(1).child(icon(open ? "chevron-down" : "chevron", t.muted, 12)))
+              .child(v_flex().flex_1().min_w(0).gap(2)
+                .child(div().text_size(13).text_color(t.foreground).truncate().child(f.path))
+                .child(div().text_size(12).text_color(bad ? t.accent : t.muted).child(say[f.state]))
+                .when(f.history, (el) => el.child(div().text_size(12).text_color(t.accent).child("It was committed before, so old commits still hold its keys. Rotate them."))))
+              .child(div().text_size(12).text_color(keys.some((a) => a.fired) ? t.accent : t.muted)
+                .child(keys.length ? `${keys.length} alarm${keys.length > 1 ? "s" : ""}${keys.some((a) => a.fired) ? " · fired" : ""}` : "no alarm")))
+            .when(open, (el) => el.child(v_flex().gap(6).pl(22)
+              .children(keys.map((a) => h_flex().id(`al-${a.id}`).gap(8).items_center()
+                .child(div().size(6).rounded(3).bg(a.fired ? t.accent : t.muted))
+                .child(v_flex().flex_1().min_w(0)
+                  .child(div().text_size(12).text_color(t.foreground).truncate().child(`${a.name} · ends ${a.hint}`))
+                  .child(div().text_size(11).text_color(a.fired ? t.accent : t.muted).child(a.fired ? `Fired ${new Date(a.fires[0].at).toLocaleString()}${a.fires[0].ip ? ` from ${a.fires[0].ip}` : ""}` : "Watching")))
+                .when(local, (el) => el.child(small(`test-${a.id}`, "Test", (_e, cx) => this.alarms("test", this.root, f.path, a.name).then(() => {
+                  this.alarmNote = `Tried ${a.name} as a thief would. It should show as fired, and you should get an email.`; return this.refreshAlarms(cx); }))
+                  .tooltip("Uses the fake key once against DocuGate, so you can see the alarm and the email work"))))
+              .when(local, (el) => el.child(div().id(`alarm-name-${i}`).h(30).px(10).flex().items_center().rounded(8).border_1().border_color(t.border)
+                .cursor_text().child(Input.new(this.alarmName).h_full().text_size(12).text_color(t.foreground))))
+              .when(local && this.alarmBusy, (el) => el.child(div().text_size(11).text_color(t.muted).child("Making the key...")))
+              .child(div().text_size(11).text_color(t.dim).child("Name it like the real keys beside it. DocuGate makes the key and adds the line to this file; you never see it. Make it fire only by testing it.")))));
         })))
-      .child(v_flex().gap(6).p(12).rounded(8).bg(t.background)
-        .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Alarm keys: coming soon"))
-        .child(div().text_size(12).text_color(t.muted).child("A fake key you put beside your real ones. Nobody should ever use it, so the first time someone does, DocuGate tells you your keys leaked, and which file they came from."))
-        .child(div().text_size(12).text_color(t.muted).child("Not set up yet: nothing here watches your keys today. This list only shows what is already exposed.")));
+      .child(div().text_size(11).text_color(t.dim).child("An alarm fires when someone tries the fake key against DocuGate. A leak where nobody tries it stays invisible, so keep rotating keys when people leave."));
   }
 
   // Ideas: ideas.md's ranked table, best first; open one for why and its next step. Dropped ones fold away.

@@ -12,8 +12,15 @@ answer your agents from your phone.
 **This pack runs programs.** The panel runs `git rev-parse --show-toplevel` in the focused
 terminal's folder to find the project and reads `goals.md`, `features.md`, `checks.md` and `ideas.md` there, and lists the names of `.env` files with `git ls-files` (it never reads a .env file).
 Its buttons open a new tab running `claude --permission-mode plan`. Adding or removing an item in a
-Code quality check writes `checks.md` at the project root; it writes no other file. It does not
-reach the network itself.
+Code quality check writes `checks.md` at the project root.
+
+**Docu tabs needs a DocuGate account and reaches trydocugate.site.** Signing in runs
+`npx -y docugate@0.5.0 login` in a tab, which saves a token in `~/.docugate/credentials.json`.
+`mods/docugate/alarms.mjs` (run with `node`) reads that token, lists and makes your leak alarm keys
+at trydocugate.site, and appends an alarm key as one new line (`NAME=key`) to a `.env` file you pick.
+It never changes or removes an existing line, refuses a name already in the file, and prints only
+the name and last 4 characters, so the key never reaches the panel or the screen. Test uses the key
+once against trydocugate.site, as a thief would.
 
 **The phone part runs a server on your local network.** Once you set a password (Add machine), the
 pack keeps `node mods/docugate-phone/server/server.mjs` running in a background terminal named
@@ -56,9 +63,11 @@ answer, send messages and photos, and open or close agents. To stop it, run
     "When checks run": Off/Daily/Weekly/Monthly per check and the reminder hour.
   - **Ideas:** Add an idea, Audit ideas; ideas.md's ranked table (rank, idea, fit, effort), each
     opening to why and its next step; dropped ideas fold away.
-  - **Leak alarms:** Find leaked keys; every `.env` file (templates left out) with its state: in git,
-    not in .gitignore, or ignored, and whether it was committed before. Alarm keys are marked
-    "coming soon"; nothing watches keys yet.
+  - **Leak alarms:** every `.env` file (templates left out) with its state (in git, not in
+    .gitignore, ignored, committed before) and its alarm keys ("1 alarm · fired"). Open a file to
+    see its keys (Watching, or Fired with time and address), Test one, or type a name and Enter to
+    add one. A fired key shows a banner and turns the home row red. Find leaked keys asks the agent.
+  - Signed out: a "Sign in to DocuGate" card in place of everything else.
   - First run (no goals.md and no features.md): "Set up this project", pick goals.md,
     features.md and DESIGN.md, one button.
 
