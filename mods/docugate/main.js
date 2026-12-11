@@ -135,20 +135,18 @@ export default class DocuGate extends View {
       .tooltip(tip ?? "Opens Claude in plan mode: it reports first and changes nothing until you approve").child(label);
     const buttons = (list) => !local ? null : h_flex().gap(6).flex_wrap().children(list.map(([key, label, task]) => button(key, label, () => ask(label, task))));
 
-    const TABS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"]];
-    const tab = TABS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "goals";
+    // A home list of sections; each opens full-panel with a back arrow. New sections are new rows, not narrower tabs.
+    const SECTIONS = [["goals", "Goals"], ["features", "Features"], ["quality", "Code quality"]];
+    const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
     const overdue = CHECKS.filter((c) => { const d = dueAt(this.every(c), this.lastRun(c), this.hour()); return d != null && Date.now() >= d; });
+    const title = SECTIONS.find(([k]) => k === tab)?.[1];
 
-    // Only tab names on this row: each tab keeps its own buttons.
-    const head = h_flex().items_center().gap(4).h(28)
-      .child(div().pr(4).child(icon("mark", t.foreground, 18)))
-      .children(TABS.map(([name, label]) => h_flex().id(`tab-${name}`).h(24).px(8).gap(5).items_center().rounded(6)
-        .text_size(13).font_semibold().text_color(tab === name ? t.foreground : t.muted)
-        .when(tab === name, (st) => st.bg(t.selected)).hover((st) => st.text_color(t.foreground))
-        .on_click((_e, cx) => setTab(name, cx)).child(label)
-        .when(name === "quality" && overdue.length > 0, (el) => el.child(div().size(6).rounded(3).bg(t.accent)))))
-      .child(div().flex_1())
+    const head = h_flex().items_center().gap(6).h(28)
+      .child(tab === "home"
+        ? div().pr(2).child(icon("mark", t.foreground, 18))
+        : iconButton("home", icon("back", t.muted), (_e, cx) => setTab("home", cx)).tooltip("All sections"))
+      .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(title ?? "Docu tabs"))
       .child(iconButton("collapse", icon("chevron", t.muted), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
     const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 
@@ -168,6 +166,23 @@ export default class DocuGate extends View {
           .bg(picked.size ? t.solid : t.raised).text_color(picked.size ? t.solid_foreground : t.dim).text_size(13).font_semibold()
           .on_click(() => { if (picked.size) ask("Set up project", setUpFiles(FILES.filter((f) => picked.has(f)))); })
           .child(picked.size ? `Set up ${picked.size === 1 ? [...picked][0] : `${picked.size} files`}` : "Pick a file")));
+    }
+
+    if (tab === "home") {
+      const left = (file) => (file?.goals ?? []).flatMap((g) => g.criteria).filter((c) => !c.done).length;
+      const nowGoal = this.goals?.goals.find((g) => g.criteria.some((c) => !c.done));
+      const about = {
+        goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
+        features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
+        quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
+      };
+      return page(v_flex().gap(2).children(SECTIONS.map(([key, label]) => h_flex().id(`go-${key}`).h(52).px(10).gap(10).items_center().rounded(8)
+        .hover((st) => st.bg(t.hover)).on_click((_e, cx) => setTab(key, cx))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().text_size(13).font_semibold().text_color(t.foreground).child(label))
+          .child(div().truncate().text_size(12).text_color(key === "quality" && overdue.length ? t.accent : t.muted).child(about[key])))
+        .when(key === "quality" && overdue.length > 0, (el) => el.child(div().size(6).rounded(3).bg(t.accent)))
+        .child(icon("chevron", t.dim, 12)))));
     }
 
     if (tab === "quality") return page(this.quality(t, icon, buttons, overdue));
