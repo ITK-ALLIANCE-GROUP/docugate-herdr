@@ -2,7 +2,7 @@
   "name": "docugate-herdr",
   "version": "1.0.0",
   "private": true,
-  "description": "DocuGate for Herdr: one command installs the layout, the Goals panel and the phone app's PC side.",
+  "description": "DocuGate for Herdr: one command installs the layout, Docu tabs (goals, features, checks, leak alarms) and the phone app's PC side.",
   "type": "module",
   "bin": { "docugate-herdr": "install.mjs" },
   "engines": { "node": ">=20" },
