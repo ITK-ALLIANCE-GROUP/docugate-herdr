@@ -89,7 +89,24 @@ export default class DocuGate extends View {
       // Who is signed in, for the profile button; the picture is fetched once per start.
       if (this.signedIn && !this.me) { const m = await this.alarms("me", `${appHome()}/data/docugate`); this.me = m.user ?? null; if (m.error === "signed_out") this.signedIn = false; }
       if (!this.signedIn) this.me = null;
+      if (this.signedIn && localStorage.getItem("tab") === "settings" && !this.ws && !this.wsBusy) this.loadWorkspace(cx);
       cx.notify();
+    });
+  }
+
+  // Settings: which space (in which workspace) each folder of this repo feeds, and what kind of codebase it is.
+  loadWorkspace(cx) {
+    if (!this.root || location().on) return;
+    this.wsBusy = true;
+    this.alarms("workspace", this.root).then((r) => { this.ws = r; this.wsBusy = false; this.wsPick = null; cx.notify(); });
+  }
+
+  connectFolder(path, type, spaceId, cx) {
+    this.wsNote = null; this.wsSaving = path; cx.notify();
+    this.alarms("connect", this.root, path, type, spaceId ?? "none").then((r) => {
+      this.wsSaving = null;
+      this.wsNote = r.ok ? `Saved ${path || "the whole repo"}.` : `Could not save (${r.error}).`;
+      this.loadWorkspace(cx);
     });
   }
 
@@ -152,7 +169,9 @@ export default class DocuGate extends View {
       }
       if (this.key !== key) return;
       this.root = root;
+      this.ws = null; this.wsPick = null; this.wsType = null; // another project: its own spaces and folders
       await this.load(root, on);
+      if (localStorage.getItem("tab") === "settings") this.loadWorkspace(cx);
       cx.notify();
       // shortcut: remote spaces load on focus only (watchFolder is local), poll them if people need it.
       if (!root || on || checking()) return;
@@ -228,32 +247,25 @@ export default class DocuGate extends View {
       tools: ["Tools your agents use: browser, GitHub, docs", "Scripts and MCP servers the team shares, pinned and checked by the agent before they run"],
       savers: ["Use fewer tokens, measured on your repo", "Ponytail, RTK and others, each with what it saved when we measured it"],
     };
-    const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) ? localStorage.getItem("tab") : "home";
+    const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) || localStorage.getItem("tab") === "settings" ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
     const overdue = CHECKS.filter((c) => { const d = dueAt(this.every(c), this.lastRun(c), this.hour()); return d != null && Date.now() >= d; });
-    const title = SECTIONS.find(([k]) => k === tab)?.[1];
+    const title = tab === "settings" ? "Settings" : SECTIONS.find(([k]) => k === tab)?.[1];
 
     const head = h_flex().items_center().gap(6).h(28)
       .child(tab === "home"
         ? div().pr(2).child(icon("mark", t.foreground, 18))
         : iconButton("home", icon("back", t.muted), (_e, cx) => { if (tab === "quality" && this.qualitySettings) this.qualitySettings = false; else setTab("home", cx); cx.notify(); }).tooltip("Back"))
       .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(tab === "quality" && this.qualitySettings ? "When checks run" : title ?? "Docu tabs"))
+      .when(tab === "home", (el) => el.child(iconButton("open-settings", icon("cog", t.muted, 14), (_e, cx) => { this.loadWorkspace(cx); setTab("settings", cx); }).tooltip("Settings")))
       .when(tab === "quality", (el) => el.child(iconButton("settings", icon("cog", this.qualitySettings ? t.foreground : t.muted, 14),
         (_e, cx) => { this.qualitySettings = !this.qualitySettings; cx.notify(); }).tooltip("When checks run")))
       .when(!!this.me, (el) => el.child(div().id("profile").size(24).rounded(12).overflow_hidden().flex().items_center().justify_center()
         .bg(t.accent).text_color(t.solid_foreground ?? t.background).text_size(11).font_semibold().cursor_pointer()
-        .on_click((_e, cx) => { this.profileOpen = !this.profileOpen; cx.notify(); }).tooltip(this.me?.name || this.me?.login || "Account")
+        .on_click((_e, cx) => { this.loadWorkspace(cx); setTab("settings", cx); }).tooltip("Settings")
         .child(this.me?.login ? image(`data/docugate/avatar.png`).size(24).rounded(12) : (this.me?.name || "?").slice(0, 1).toUpperCase())))
       .child(iconButton("collapse", icon("sidebar", t.muted, 14), () => run("layout.hide", { id: "panel" })).tooltip("Close the side panel (Alt+G)"));
-    const menuRow = (key, label, onClick) => div().id(key).h(30).px(8).flex().items_center().rounded(6).text_size(12).text_color(t.foreground)
-      .hover((st) => st.bg(t.hover)).on_click(onClick).child(label);
-    const profile = !this.profileOpen || !this.me ? null : v_flex().gap(2).p(8).rounded(10).bg(t.background).border_1().border_color(t.border)
-      .child(v_flex().px(8).py(6).gap(2)
-        .child(div().text_size(13).font_semibold().text_color(t.foreground).truncate().child(this.me.name || this.me.login || "Signed in"))
-        .child(div().text_size(12).text_color(t.muted).truncate().child([this.me.email, this.me.plan && `${this.me.plan} plan`].filter(Boolean).join(" · "))))
-      .child(menuRow("p-dash", "Open the dashboard", () => { this.alarms("open", "/dashboard"); }))
-      .child(menuRow("p-out", "Sign out of this computer", (_e, cx) => { this.profileOpen = false; this.alarms("logout").then(() => this.refreshAlarms(cx)); }));
-    const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).when(!!profile, (el) => el.child(profile)).children(children.filter(Boolean));
+    const page = (...children) => card(v_flex().id("root")).px(12).py(8).gap(12).overflow_y_scrollbar().child(head).children(children.filter(Boolean));
 
     // No DocuGate account on this computer: the sign-in card, nothing else. Unknown (still checking) shows the panel.
     if (this.signedIn === false) return page(this.signIn(t));
@@ -307,6 +319,7 @@ export default class DocuGate extends View {
         .child(group("Agent kit")).children(SECTIONS.filter(([k]) => KIT[k]).map(row)));
     }
 
+    if (tab === "settings") return page(this.settings(t, image));
     if (KIT[tab]) return page(v_flex().gap(10).p(12).rounded(8).bg(t.background)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Coming soon"))
       .child(div().text_size(12).text_color(t.muted).child(KIT[tab][1]))
@@ -456,6 +469,65 @@ export default class DocuGate extends View {
               .cursor_text().child(Input.new(this.adding).h_full().text_size(12).text_color(t.foreground))))
             .child(div().text_size(11).text_color(t.dim).child("Saved in checks.md, so your team and its agents check the same things.")));
       }));
+  }
+
+  settings(t, image) {
+    const me = this.me, ws = this.ws;
+    const label = (text) => div().text_size(11).font_semibold().text_color(t.dim).pt(6).child(text);
+    const chip = (key, text, on, onClick) => div().id(key).h(24).px(8).flex().items_center().rounded(6).text_size(12)
+      .bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.foreground).hover((st) => st.opacity(0.9)).on_click(onClick).child(text);
+    const button = (key, text, onClick) => div().id(key).h(28).px(10).flex().items_center().rounded(6).bg(t.raised).text_size(12)
+      .text_color(t.foreground).hover((st) => st.opacity(0.9)).on_click(onClick).child(text);
+    const account = v_flex().gap(10).p(12).rounded(10).bg(t.background)
+      .child(h_flex().gap(10).items_center()
+        .child(me?.login ? image("data/docugate/avatar.png").size(36).rounded(18) : div().size(36).rounded(18).bg(t.accent))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().text_size(13).font_semibold().text_color(t.foreground).truncate().child(me?.name || me?.login || "Signed in"))
+          .child(div().text_size(12).text_color(t.muted).truncate().child([me?.email, me?.plan && `${me.plan} plan`].filter(Boolean).join(" · ")))))
+      .child(h_flex().gap(6)
+        .child(button("p-dash", "Open the dashboard", () => { this.alarms("open", "/dashboard"); }))
+        .child(button("p-out", "Sign out", (_e, cx) => { this.alarms("logout").then(() => { localStorage.setItem("tab", "home"); return this.refreshAlarms(cx); }); })));
+    const out = v_flex().gap(10).child(label("ACCOUNT")).child(account);
+    if (!this.root || location().on) return out.child(div().text_size(12).text_color(t.muted).child("Focus a terminal in a project on this computer to set up its spaces."));
+    if (!ws) return out.child(div().text_size(12).text_color(t.muted).child(this.wsBusy ? "Loading your workspaces..." : "Could not load your workspaces."));
+    if (ws.error) return out.child(div().text_size(12).text_color(t.accent).child(`Could not load your workspaces (${ws.error}).`));
+    const linkedRoot = ws.linked.find((l) => l.spaceId) ?? null;
+    const chosen = this.wsPick ?? linkedRoot?.spaceId ?? null;
+    const spaceName = (id) => ws.spaces.find((x) => x.id === id)?.name ?? "a space you can't see";
+    const byWs = [...new Set(ws.spaces.map((x) => x.workspace))];
+    return out
+      .child(label("THIS REPOSITORY"))
+      .child(div().text_size(13).text_color(t.foreground).child(ws.repo))
+      .child(label("SPACE"))
+      .child(div().text_size(12).text_color(t.muted).child("The DocuGate space this repo's docs, goals and keys belong to. Spaces sit in a workspace: yours, or an organization's."))
+      .children(byWs.map((w) => v_flex().gap(2)
+        .child(div().text_size(12).font_semibold().text_color(t.muted).pt(4).child(w))
+        .children(ws.spaces.filter((x) => x.workspace === w).map((x) => h_flex().id(`sp-${x.id}`).gap(8).px(8).py(6).items_center().rounded(8)
+          .when(chosen === x.id, (el) => el.bg(t.hover)).hover((st) => st.bg(t.hover))
+          .on_click((_e, cx) => { this.wsPick = x.id; cx.notify(); })
+          .child(div().pt(1).child(svg(`mods/docugate/${chosen === x.id ? "done" : "open"}.svg`).size(12).text_color(chosen === x.id ? t.accent : t.dim)))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().text_size(13).text_color(t.foreground).truncate().child(x.name))
+            .child(div().text_size(11).text_color(t.muted).truncate().child(x.codebases.length ? x.codebases.map((c) => `${c.type} ${c.repo.split("/").pop()}${c.path ? `/${c.path}` : ""}`).join(", ") : "No codebase yet")))))))
+      .when(!ws.spaces.length, (el) => el.child(div().text_size(12).text_color(t.muted).child("No spaces yet. Make one on the dashboard.")))
+      .child(label("FOLDERS"))
+      .child(div().text_size(12).text_color(t.muted).child("Each folder that is a codebase of its own: say what it is, and link it to the space above."))
+      .children(ws.folders.map((f, i) => {
+        const link = ws.linked.find((l) => l.path === f.path);
+        const type = this.wsType?.[f.path] ?? link?.type ?? f.guess;
+        const changed = !link || link.type !== type || (chosen && link.spaceId !== chosen);
+        return v_flex().gap(6).p(10).rounded(8).bg(t.background)
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().min_w(0).text_size(13).text_color(t.foreground).truncate().child(f.path || "The whole repo"))
+            .child(div().text_size(11).text_color(link?.spaceId ? t.muted : t.dim).child(link ? (link.spaceId ? `Linked: ${spaceName(link.spaceId)}` : "Linked, no space") : "Not linked")))
+          .child(h_flex().gap(4).flex_wrap()
+            .children(["frontend", "backend", "serverless", "monorepo"].map((k) => chip(`ty-${i}-${k}`, k[0].toUpperCase() + k.slice(1), type === k,
+              (_e, cx) => { this.wsType = { ...this.wsType, [f.path]: k }; cx.notify(); }))))
+          .when(changed, (el) => el.child(h_flex().child(button(`save-${i}`, this.wsSaving === f.path ? "Saving..." : link ? "Save" : chosen ? `Link to ${spaceName(chosen)}` : "Link (no space yet)",
+            (_e, cx) => this.connectFolder(f.path, type, chosen, cx)))));
+      }))
+      .when(!!this.wsNote, (el) => el.child(div().text_size(12).text_color(t.muted).child(this.wsNote)))
+      .child(div().text_size(11).text_color(t.dim).child("Linking saves a project token for that folder in ~/.docugate/projects.json, the same as docugate connect."));
   }
 
   // Docu tabs needs a DocuGate account. Sign-in opens the browser (GitHub) and comes back by itself.

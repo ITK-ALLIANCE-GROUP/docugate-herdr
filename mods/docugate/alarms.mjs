@@ -5,14 +5,16 @@
 //   login                         -> signs in through the browser (GitHub), saves the token -> { ok }
 //   me <saveDir>                  -> { user: { name, login, email, plan } }, and the GitHub picture saved as <saveDir>/avatar.png
 //   logout                        -> forgets the token on this computer
+//   workspace <root>              -> this repo, its folders, the spaces you can link (by workspace), and what is linked
+//   connect <root> <path> <type> <spaceId|none> -> links one folder (a codebase) to a space, saves its project token
 //   list                          -> { alarms, mail }
 //   add <root> <file> <name>      -> makes a key and appends NAME=key to <root>/<file>
 //   test <root> <file> <name>     -> tries the key in that file against DocuGate, as a thief would
 //   remove <id>
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,11 +82,68 @@ export function login({ open = openBrowser, timeoutMs = 5 * 60 * 1000 } = {}) {
   });
 }
 
+const TYPES = ["frontend", "backend", "serverless", "monorepo"];
+const TOKENS = () => join(CREDS, "..", "projects.json");
+
+/** `owner/name` from a GitHub remote, else null. */
+export const repoFromRemote = (url) => /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(String(url).trim())?.[1] ?? null;
+
+function repoOf(root) {
+  try { return repoFromRemote(execFileSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) ?? basename(resolve(root)); }
+  catch { return basename(resolve(root)); }
+}
+
+/** A guess only, the person picks. Same signs as `docugate connect`. */
+export function guessType(dir) {
+  const has = (n) => existsSync(join(dir, n));
+  const front = ["frontend", "client", "web"].some(has), back = ["backend", "server", "api"].some(has);
+  let pkg = {}; try { pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")); } catch {}
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  if (pkg.workspaces || has("pnpm-workspace.yaml") || has("turbo.json") || (front && back)) return "monorepo";
+  if (["index.html", "vite.config.ts", "vite.config.js", "next.config.js", "next.config.mjs", "next.config.ts", "angular.json", "svelte.config.js"].some(has)
+    || ["react", "vue", "svelte", "next", "@angular/core", "expo", "react-native"].some((d) => deps[d]) || front) return "frontend";
+  if (["wrangler.toml", "wrangler.jsonc", "serverless.yml", "vercel.json", "netlify.toml"].some(has)) return "serverless";
+  return "backend";
+}
+
+/** The repo itself, then folders one or two levels down that are a codebase of their own. */
+export function foldersOf(root) {
+  const code = (d) => ["package.json", "go.mod", "pyproject.toml", "requirements.txt", "Cargo.toml", "pom.xml", "build.gradle", "composer.json", "Gemfile"].some((n) => existsSync(join(d, n)));
+  const skip = (n) => n.startsWith(".") || ["node_modules", "dist", "build", "out", "coverage", "vendor", "target"].includes(n);
+  const dirs = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !skip(e.name)).map((e) => e.name); } catch { return []; } };
+  const out = [{ path: "", guess: guessType(root) }];
+  for (const a of dirs(root)) {
+    if (code(join(root, a))) out.push({ path: a, guess: guessType(join(root, a)) });
+    else for (const b of dirs(join(root, a))) if (code(join(root, a, b))) out.push({ path: `${a}/${b}`, guess: guessType(join(root, a, b)) });
+  }
+  return out.slice(0, 30);
+}
+
 export async function main([action, ...args]) {
   if (action === "status") return { signedIn: !!token() };
   if (action === "login") return token() ? { ok: true } : login();
   // Only DocuGate's own pages: the path is put after the site's address.
   if (action === "open") { openBrowser(`${BASE}${/^\/[\w\/-]*$/.test(args[0] ?? "") ? args[0] : "/dashboard"}`); return { ok: true }; }
+  if (action === "workspace") {
+    const root = args[0], repo = repoOf(root);
+    const [choices, mine] = await Promise.all([api("/projects/choices"), api("/projects")]);
+    if (choices.error) return choices;
+    const linked = (mine.projects ?? []).filter((p) => p.repo?.toLowerCase() === repo.toLowerCase())
+      .map((p) => ({ path: p.path ?? "", type: p.type, spaceId: p.spaceId ?? p.space?.id ?? null }));
+    return { repo, folders: foldersOf(root), linked, spaces: (choices.projects ?? []).map((p) => ({ id: p.id, name: p.name, workspace: p.org ?? "Personal", codebases: p.codebases })) };
+  }
+  if (action === "connect") {
+    const [root, path, type, spaceId] = args;
+    if (!TYPES.includes(type) || path.includes("..")) return { error: "bad_request" };
+    const repo = repoOf(root);
+    const r = await api("/projects", { method: "POST", body: JSON.stringify({ repo, path, type, frequency: "weekly", spaceId: spaceId === "none" ? null : spaceId }) });
+    if (r.error) return r;
+    if (r.token) {
+      let tokens = {}; try { tokens = JSON.parse(readFileSync(TOKENS(), "utf8")); } catch {}
+      writeFileSync(TOKENS(), JSON.stringify({ ...tokens, [path ? `${repo}#${path}` : repo]: r.token }, null, 2) + "\n", { mode: 0o600 });
+    }
+    return { ok: true };
+  }
   if (action === "logout") { rmSync(CREDS, { force: true }); return { ok: true }; }
   if (action === "me") {
     const r = await api("/auth/session");

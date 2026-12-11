@@ -18,7 +18,11 @@ Code quality check writes `checks.md` at the project root.
 browser and comes back to a one-off local address, which saves a token in
 `~/.docugate/credentials.json` (the same sign-in as `docugate login`). Opened signed out, DocuGate
 shows Docu tabs with its sign-in screen once; terminals work either way. The header shows your
-GitHub picture (saved in `data/docugate/avatar.png`), with Open the dashboard and Sign out.
+GitHub picture (saved in `data/docugate/avatar.png`); it and the cog open **Settings**: your account
+(Open the dashboard, Sign out), the space this repo belongs to, listed by workspace (yours or an
+organization's), and each folder that is a codebase of its own, marked Frontend, Backend, Serverless
+or Monorepo and linked to that space. Linking saves a project token in `~/.docugate/projects.json`,
+the same as `docugate connect`.
 `mods/docugate/alarms.mjs` (run with `node`) reads that token, lists and makes your leak alarm keys
 at trydocugate.site, and appends an alarm key as one new line (`NAME=key`) to a `.env` file you pick.
 It never changes or removes an existing line, refuses a name already in the file, and prints only
