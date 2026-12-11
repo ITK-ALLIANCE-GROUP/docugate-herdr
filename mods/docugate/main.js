@@ -310,7 +310,8 @@ export default class DocuGate extends View {
 
     // First run: no goals.md and no features.md here. One screen sets up whichever files are picked.
     // Only in a real project (a git repo), and not once skipped there.
-    if (local && !this.goals && !this.features && this.env != null && !this.store("skip-setup")) {
+    // Opt-in: shown only after Set up is clicked, never on its own.
+    if (local && this.setupOpen && !this.goals && !this.features) {
       const FILES = ["goals.md", "features.md", "DESIGN.md"];
       const about = { "goals.md": "What the team and its agents work toward", "features.md": "What each feature does and what is left", "DESIGN.md": "One look: colours, type, one icon and UI library" };
       const picked = this.picked ?? (this.picked = new Set(FILES));
@@ -330,7 +331,7 @@ export default class DocuGate extends View {
             .on_click(() => { if (picked.size) ask("Set up project", setUpFiles(FILES.filter((f) => picked.has(f)))); })
             .tooltip("Claude reads the code and drafts them in plan mode. Slower, fuller.").child("Write them with Claude"))
           .child(div().id("skip-setup").text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground))
-            .on_click((_e, cx) => { this.store("skip-setup", true); cx.notify(); }).child("Skip")))
+            .on_click((_e, cx) => { this.setupOpen = false; cx.notify(); }).child("Not now")))
         .when(!!this.setupNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.setupNote))));
     }
 
@@ -399,7 +400,7 @@ export default class DocuGate extends View {
         .when(local, (el) => el.child(h_flex().id("set-up").mt(14).h(32).px(14).gap(6).items_center().rounded(8)
           .bg(t.solid).text_color(t.solid_foreground).text_size(13).font_semibold()
           .hover((st) => st.opacity(0.9))
-          .on_click(() => ask(`Set up ${tab}`, features ? SET_UP_FEATURES : SET_UP))
+          .on_click((_e, cx) => { if (!this.goals && !this.features) { this.setupOpen = true; cx.notify(); } else ask(`Set up ${tab}`, features ? SET_UP_FEATURES : SET_UP); })
           .child(`Set up ${tab}`))));
     }
 
