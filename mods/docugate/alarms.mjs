@@ -61,7 +61,8 @@ function openBrowser(url) {
   // Not `cmd /c start`: cmd cuts the URL at `&`. rundll32 hands it over untouched.
   const [cmd, args] = process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
     : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+  // No opener (e.g. no xdg-open on Linux) must not crash the helper: the panel still offers the link.
+  spawn(cmd, args, { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }
 
 /** The same browser sign-in as `docugate login`: a one-off local callback, the token saved with owner-only rights. */
@@ -131,7 +132,8 @@ export function foldersOf(root) {
 
 export async function main([action, ...args]) {
   if (action === "status") return { signedIn: !!token() };
-  if (action === "login") return token() ? { ok: true } : login({ linkFile: args[0] ? join(args[0], "login-link.txt") : null });
+  // The panel asks only when signed out, and a saved token may have expired: always sign in afresh.
+  if (action === "login") return login({ linkFile: args[0] ? join(args[0], "login-link.txt") : null });
   // Only DocuGate's own pages: the path is put after the site's address.
   if (action === "open") { openBrowser(`${BASE}${/^\/[\w\/-]*$/.test(args[0] ?? "") ? args[0] : "/dashboard"}`); return { ok: true }; }
   if (action === "workspace") {

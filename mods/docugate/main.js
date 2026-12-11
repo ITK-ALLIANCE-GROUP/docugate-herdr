@@ -1,5 +1,5 @@
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand, appHome } from "herdr";
 import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
 import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
@@ -607,7 +607,9 @@ export default class DocuGate extends View {
         .child(div().text_size(12).text_color(t.muted).text_center().child("Browser didn't open? Copy the link and paste it into your browser."))
         .child(div().id("copy-link").h(28).px(12).flex().items_center().rounded(6).bg(t.raised).text_size(12).text_color(t.foreground)
           .hover((st) => st.opacity(0.9)).on_click((_e, cx) => { cx.write_to_clipboard(this.loginLink); this.loginCopied = true; cx.notify(); })
-          .child(this.loginCopied ? "Copied" : "Copy the link"))))
+          .child(this.loginCopied ? "Copied" : "Copy the link"))
+        .child(div().w_full().p(8).rounded(6).bg(t.background).border_1().border_color(t.border).text_size(11).text_color(t.muted)
+          .child(TextView.markdown("login-link", "`" + this.loginLink + "`").selectable(true)))))
       .when(!!this.loginNote, (el) => el.child(div().text_size(12).text_color(t.accent).child(this.loginNote)))
       .child(div().text_size(11).text_color(t.dim).text_center().child("Opens your browser: GitHub or Google. Your terminals work without signing in."));
   }
