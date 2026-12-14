@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay } from "herdr";
+import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay, run } from "herdr";
 
 const CONFIG = () => `${home()}/.docugate/remote.json`;
 const SERVER = () => `${appHome()}/mods/docugate-phone/server/server.mjs`;
