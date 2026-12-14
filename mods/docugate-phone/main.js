@@ -1,12 +1,12 @@
 // Add machine, the DocuGate way: give this PC a name and a password, and the DocuGate phone app
 // on the same Wi-Fi finds it by that name. Saving starts the phone server (server/server.mjs)
 // as the Herdr terminal "docugate-phone"; docugate-chrome starts it again whenever Herdr opens.
-// Opened from the sidebar's Add machine (`mod.open docugate-phone`). Other machines over ssh:
-// the link at the bottom opens Herdr's own dialog.
+// Opened from the sidebar's Add machine (`mod.open docugate-phone`). It never sends you to Herdr's ssh dialog:
+// Add machine here means this PC, found by the phone app.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay, run } from "herdr";
+import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay } from "herdr";
 
 const CONFIG = () => `${home()}/.docugate/remote.json`;
 const SERVER = () => `${appHome()}/mods/docugate-phone/server/server.mjs`;
@@ -31,7 +31,6 @@ export default class PhoneAdd extends View {
     this.state = "idle"; // idle | saving | saved
     this.error = "";
     this.current = null; // the name it is visible as now
-    this.machines = []; // other machines Herdr reaches over ssh
     this.view = "form"; // "list" once this PC is set up, "form" to set or change its name and password
     this.handle = cx.focus_handle();
     cx.spawn(async (cx) => {
@@ -44,8 +43,6 @@ export default class PhoneAdd extends View {
         const r = await hc(["get", "docugate-phone", "--json"]).catch(() => null);
         if (/"state"\s*:\s*"live"/.test(r?.stdout ?? "")) this.current = saved.name ?? host;
       }
-      const m = await hc(["machine", "ls", "--json"]).catch(() => null);
-      try { this.machines = (JSON.parse(m?.stdout ?? "{}").machines ?? []).filter((x) => !x.temporary); } catch {}
       if (this.current) { this.view = "list"; this.diagnose(cx); }
       this.password.focus();
       cx.notify();
@@ -151,11 +148,10 @@ export default class PhoneAdd extends View {
       return frame
         .child(v_flex().gap(2)
           .child(this.row(t, "dp-this", this.current, this.state === "saved" ? "Saved. Your phone can see it in the DocuGate app" : "This PC · your phone can see it in the DocuGate app",
-            this.button(t, "dp-change", "Change", (_e, cx) => { this.view = "form"; this.state = "idle"; this.password.focus(); cx.notify(); })))
-          .children(this.machines.map((m) => this.row(t, `dp-m-${m.name}`, m.name, `Over ssh · ${m.target ?? m.host ?? ""}`))))
+            this.button(t, "dp-change", "Change", (_e, cx) => { this.view = "form"; this.state = "idle"; this.password.focus(); cx.notify(); }))))
         .when(Boolean(this.health), (el) => el.child(this.helpPhone(t)))
         .child(h_flex().justify_end()
-          .child(this.button(t, "dp-add", "Add machine", () => { this.close(); run("mod.open", { name: "machine-add" }); }, true)));
+          .child(this.button(t, "dp-done", "Done", () => this.close(), true)));
     }
 
     return frame
@@ -167,8 +163,7 @@ export default class PhoneAdd extends View {
       .child(h_flex().items_center().gap(12)
         .child(div().id("dp-other").flex_1().text_size(12).text_color(t.dim).cursor_pointer()
           .hover((s) => s.text_color(t.foreground))
-          .when(Boolean(this.current), (el) => el.on_click((_e, cx) => { this.view = "list"; this.error = ""; cx.notify(); }).child("Back to machines"))
-          .when(!this.current, (el) => el.on_click(() => { this.close(); run("mod.open", { name: "machine-add" }); }).child("Add another machine over ssh")))
+          .when(Boolean(this.current), (el) => el.on_click((_e, cx) => { this.view = "list"; this.error = ""; cx.notify(); }).child("Back to machines")))
         .child(div().id("dp-save").h(34).px(16).flex().items_center().rounded(8).bg(t.solid).text_color(t.solid_foreground)
           .text_size(12.5).font_medium().cursor_pointer().when(saving, (el) => el.opacity(0.5))
           .on_click((_e, cx) => { if (!saving) this.save(cx); })
