@@ -64,9 +64,14 @@ export async function check() {
     const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 3000 }, (e, so) => res(e?.code === "ENOENT" ? null : e ? "" : String(so))));
     const ufw = await run("ufw", ["status"]);
     const firewalld = await run("firewall-cmd", ["--state"]);
-    // Without root, ufw prints nothing useful; say what to run either way.
-    if (firewalld?.trim() === "running") out.firewall = { name: "firewalld", fix: `sudo firewall-cmd --add-port=${port}/tcp --permanent && sudo firewall-cmd --reload` };
-    else if (ufw === "" || /\bactive/i.test(ufw ?? "") && !/inactive/i.test(ufw)) out.firewall = { name: "ufw", fix: `sudo ufw allow ${port}/tcp`, maybe: ufw === "" };
+    // Without root, ufw status prints nothing, but its rule file is readable by everyone.
+    // shortcut: matches a plain "ufw allow <port>/tcp" rule only, not ranges or per-address rules.
+    const ufwRules = await fs.promises.readFile("/etc/ufw/user.rules", "utf8").catch(() => "");
+    const ufwAllows = new RegExp(`--dport ${port}\\b.*-j ACCEPT`).test(ufwRules);
+    if (firewalld?.trim() === "running") {
+      if ((await run("firewall-cmd", [`--query-port=${port}/tcp`]))?.trim() !== "yes")
+        out.firewall = { name: "firewalld", fix: `sudo firewall-cmd --add-port=${port}/tcp --permanent && sudo firewall-cmd --reload` };
+    } else if (!ufwAllows && (ufw === "" || /\bactive/i.test(ufw ?? "") && !/inactive/i.test(ufw))) out.firewall = { name: "ufw", fix: `sudo ufw allow ${port}/tcp`, maybe: ufw === "" };
   }
   return out;
 }
