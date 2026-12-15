@@ -1,7 +1,8 @@
-// A lazy file browser for the focused pane's folder, with bounded read-only previews.
-import { View, div, svg } from "gpui-kit";
+// A lazy file browser for the focused pane's folder: edits text files, previews images.
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, appHome, checking, nextCommand } from "herdr";
+import * as fs from "fs/promises";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -67,7 +68,28 @@ function reveal(full, dir) {
   if (platform === "macos") return exec("open", dir ? [full] : ["-R", full]).catch(() => null);
   return exec("xdg-open", [dir ? full : full.replace(/\/[^/]*$/, "") || "/"]).catch(() => null);
 }
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
+/** Opens a new email to support in the system's mail app, as Reveal opens folders. */
+function feedback(state) {
+  const url = `mailto:support@itkgrp.com?subject=${encodeURIComponent(`DocuGate Files: ${state}`)}`;
+  const platform = window()?.platform;
+  return exec(platform === "windows" ? "explorer" : platform === "macos" ? "open" : "xdg-open", [url]).catch(() => null);
+}
+// Images are copied here because image() only loads from Herdr's folder; a dot folder doesn't hot-reload the mod.
+const CACHE = "mods/docugate-files/.cache";
+const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
+// Herdr has no close hook, so each copy stamps the image it shows every 500 ms (closed copies' timers stop);
+// a sweep deletes images nobody has stamped for 5 s. Copies share one VM, so the stamps are shared.
+const shown = globalThis[Symbol.for("docugate.files.shown.v2")] ??= new Map();
+async function sweep() {
+  const cache = `${appHome()}/${CACHE}`;
+  for (const name of await fs.readdir(cache).catch(() => [])) {
+    const path = `${CACHE}/${name}`;
+    if (Date.now() - (shown.get(path) ?? 0) > 5000) { shown.delete(path); await fs.unlink(`${cache}/${name}`).catch(() => {}); }
+  }
+}
+const MAX_TEXT = 500_000, MAX_IMAGE = 20 * 1024 * 1024;
+const extOf = (p) => (p.match(/\.([^./\\]+)$/)?.[1] ?? "").toLowerCase();
+const LANG ={ ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
 
 async function directory(path, on) {
@@ -100,7 +122,10 @@ export default class Files extends View {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => { if (this.doc?.image) shown.set(this.doc.image, Date.now()); this.refreshIfDue(cx); });
+    if (checking()) return;
+    cx.spawn(async cx => { for (;;) { if (await nextCommand() === "save") this.save(cx); cx.notify(); } });
+    cx.spawn(sweep);
   }
 
   refreshIfDue(cx) {
@@ -153,14 +178,18 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        // Unsaved edits travel with the folder, so focusing another pane never loses them.
+        const keep = this.doc?.dirty ? this.doc : null;
+        this.saved.set(this.context.key, { folders: this.folders, file: this.doc?.path, doc: keep });
+        if (keep) this.doc = null;
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
-      if (saved?.file) this.show(saved.file, cx);
+      if (saved?.doc) this.doc = saved.doc;
+      else if (saved?.file) this.show(saved.file, cx);
     }
     const context = this.context;
     const now = Date.now();
@@ -243,23 +272,102 @@ export default class Files extends View {
     cx.notify();
   }
 
+  /** Opens a file: an editor for text (read-only on another machine), a fitted preview for images. */
   show(path, cx) {
-    this.code?.release(); this.code = null; this.file = path; this.fileError = null;
+    const old = this.doc;
+    this.doc = null; this.more = false;
+    old?.code?.release();
+    if (old?.image) { shown.delete(old.image); fs.unlink(`${appHome()}/${old.image}`).catch(() => {}); }
     if (!path || !cx) return;
-    const context = this.context, root = this.root, on = this.on;
+    const context = this.context, on = this.on, ext = extOf(path);
+    const d = this.doc = { path, full: under(this.root, path), on };
+    const live = () => this.doc === d && this.current(context);
+    const fail = (line, details, retry) => { if (live()) d.error = [line, details, retry]; };
     cx.spawn(async cx => {
       try {
-        const text = await readTextFile(under(root, path), { on });
-        if (this.file !== path || !this.current(context)) return;
-        if (text === null) { this.fileError = "This file is no longer available"; return; }
-        if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
+        if (IMAGES.has(ext)) {
+          if (on) return fail("Image not on this computer", "Images on another machine can't be previewed yet. Open the file there.");
+          const bytes = await fs.readFile(d.full);
+          if (bytes.length > MAX_IMAGE) return fail("Image too large", `Previews stop at 20 MB; this image is ${Math.round(bytes.length / 1048576)} MB.`);
+          await fs.mkdir(`${appHome()}/${CACHE}`, { recursive: true });
+          const name = `${CACHE}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          await fs.writeFile(`${appHome()}/${name}`, bytes);
+          if (this.doc === d) shown.set(d.image = name, Date.now()); else fs.unlink(`${appHome()}/${name}`).catch(() => {});
+          sweep();
+          return;
+        }
+        const text = await readTextFile(d.full, { on });
+        if (text === null) return fail("File not found", `${d.full} was moved or deleted.`, true);
+        if (text.includes("\0")) return fail("Binary file", "This file holds binary data, so it can't be edited as text.");
+        if (text.length >= MAX_TEXT) return fail("File too large", "Files over 500 KB open in your own editor, not here.");
+        if (!live()) return;
+        const t = theme();
+        d.code = EditorState.new({ language: LANG[ext] ?? (ext || "txt"), readonly: Boolean(on), value: text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
-      } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
+        // `disk` is what writeTextFile expects on disk; `base` is the editor's own copy of it, in case it changes line endings.
+        d.disk = text; d.base = d.code.value(); d.crlf = text.includes("\r\n");
+        d.code.on("change", (_e, cx) => { d.dirty = d.code.value() !== d.base; cx.notify(); });
+      } catch (e) {
+        const why = String(e?.message ?? e);
+        const line = /exceeds/i.test(why) ? "File too large" : /utf-8/i.test(why) ? "Not a text file" : "Can't open this file";
+        fail(line, why.replace(/^`[^`]*`: /, ""), line === "Can't open this file");
+      }
       finally { cx.notify(); }
     });
+  }
+
+  /** Saves only over the text that was read, so a file changed on disk is never overwritten. */
+  save(cx) {
+    const d = this.doc;
+    if (!d?.code || d.on || d.saving || !d.dirty) return;
+    const value = d.code.value(), text = d.crlf ? value.replace(/\r?\n/g, "\r\n") : value;
+    d.saving = true; d.conflict = null;
+    cx.spawn(async cx => {
+      try {
+        await writeTextFile(d.full, text, d.disk);
+        d.disk = text; d.base = value; d.dirty = d.code.value() !== value;
+        if (d.leaving && !d.dirty && this.doc === d) this.show(null);
+      } catch (e) { d.conflict = String(e?.message ?? e); }
+      finally { d.saving = false; cx.notify(); }
+    });
+  }
+
+  button(id, label, act, t, solid) {
+    return div().id(id).h(24).px(10).flex().items_center().rounded(6).text_size(12).cursor_pointer()
+      .when(solid, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .when(!solid, el => el.border_1().border_color(t.border).hover(s => s.bg(t.hover)))
+      .on_click((_e, cx) => { act(cx); cx.notify(); }).child(label);
+  }
+
+  /** An empty or failed state: a small graphic, one line, and details plus Feedback behind More info. */
+  empty(icon, line, details, t, action) {
+    return v_flex().id("files-empty").flex_1().min_h(0).items_center().justify_center().gap(10).p(16)
+      .child(div().size(48).rounded(24).bg(t.raised).flex().items_center().justify_center()
+        .child(svg(`mods/docugate-files/${icon}.svg`).size(20).text_color(t.dim)))
+      .child(div().text_color(t.muted).child(line))
+      .when(Boolean(action), el => el.child(action))
+      .child(h_flex().id("files-more").h(24).px(6).rounded(6).hover(s => s.bg(t.hover)).gap(4).items_center().cursor_pointer().text_size(12).text_color(t.dim)
+        .on_click((_e, cx) => { this.more = !this.more; cx.notify(); })
+        .child(svg(`mods/docugate-files/chevron-${this.more ? "down" : "right"}.svg`).size(12)).child("More info"))
+      .when(Boolean(this.more), el => el.child(v_flex().max_w(260).gap(10).items_center()
+        .child(div().text_size(12).text_color(t.dim).text_center().child(details))
+        .child(this.button("files-feedback", "Feedback", () => feedback(line.toLowerCase()), t))));
+  }
+
+  /** The open file: its editor or image, or why it can't be shown. */
+  viewer(t) {
+    const d = this.doc, font = settings();
+    if (d.error) return this.empty("file", d.error[0], d.error[1], t, d.error[2] && this.button("files-retry", "Retry", cx => this.show(d.path, cx), t));
+    if (d.image) return div().id("files-image").flex_1().min_h(0).p(12).child(image(d.image).size_full());
+    if (!d.code) return div().p(12).text_color(t.dim).child("Loading");
+    const bar = (line, ...actions) => h_flex().flex_none().h(36).px(12).gap(8).items_center().border_b(1).border_color(t.border).text_size(12)
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(line)).children(actions);
+    return v_flex().flex_1().min_h(0)
+      .when(Boolean(d.conflict), el => el.child(bar(/stale|match|changed/i.test(d.conflict) ? "Changed on disk" : "Not saved",
+        this.button("files-reload", "Reload", cx => this.show(d.path, cx), t))))
+      .when(Boolean(d.leaving && d.dirty), el => el.child(bar("Unsaved changes",
+        this.button("files-discard", "Discard", () => this.show(null), t))))
+      .child(Editor.new(d.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0));
   }
 
   rows(prefix, depth, out, t) {
@@ -295,22 +403,32 @@ export default class Files extends View {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
-    const t = theme();
-    const font = this.code ? settings() : null;
+    const t = theme(), d = this.doc;
     const bare = props()?.bare === true;
+    const state = !d?.code ? null : d.on ? "Read-only" : d.saving ? "Saving" : d.dirty ? "Save" : null;
+    const back = cx => { if (d?.dirty) d.leaving = true; else this.show(null); };
+    const root = this.root?.split(/[\\/]/).pop();
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
-        .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code
-        ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
-        : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
+        .when(Boolean(d), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { back(cx); cx.notify(); }).child("←")))
+        .child((bare ? div().font_medium() : div().font_semibold()).child(d ? d.path.split("/").pop() : "Files"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(d ? "" : root ?? ""))
+        .when(Boolean(state), el => el.child(state === "Save"
+          ? this.button("files-save", "Save", cx => this.save(cx), t, true)
+          : div().text_size(12).text_color(t.dim).child(state))))
+      .when(!d, el => {
+        const empty = !this.error && !this.loading && !this.entries.get("")?.length;
+        if (this.error) return el.child(this.empty("folder", "Can't list this folder", this.error, t, this.button("files-retry", "Retry", cx => this.refresh(cx), t)));
+        if (empty) return el.child(this.root
+          ? this.empty("folder", "Empty folder", `${this.root} has no files yet.`, t)
+          : this.empty("folder", "No folder", "Focus a terminal that has a working folder to see its files.", t));
+        return el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+          .when(this.loading && !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child("Loading")))
+          .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("First 500 per folder shown"))));
+      })
+      .when(Boolean(d), el => el.child(this.viewer(t)));
   }
 }

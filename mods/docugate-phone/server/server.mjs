@@ -5,7 +5,7 @@
 //   --check                           print JSON: is the server answering, on which addresses, and what blocks a phone
 //   --node                            print the full path of this node, so Herdr can start the server without PATH
 // Lets a phone on the same network list your Herdr agents, read their screens and send them messages.
-// shortcut: LAN only, your password + session token, plain http; the internet version goes through DocuGate's server with sign-in (see goals.md).
+// Off the Wi-Fi, calls come through DocuGate's relay (startRelay below). shortcut: the relay can read them until MOBILE.md step 2 adds end-to-end encryption.
 import http from "node:http";
 import os from "node:os";
 import fs from "node:fs";
@@ -239,6 +239,63 @@ function queueTab(request) {
   fs.renameSync(tmp, requestsFile);
 }
 
+// Anywhere access (docuterm/MOBILE.md): this PC connects OUT to DocuGate's relay, signed in with `docugate login`.
+// A phone paired here on Wi-Fi learns the room and sends the same calls through it; each still needs its pairing token.
+const RELAY = process.env.DOCUGATE_RELAY || "wss://trydocugate.site/api/relay";
+if (!/^[a-f0-9]{32}$/.test(config.room ?? "")) {
+  config = { ...config, room: crypto.randomBytes(16).toString("hex") };
+  fs.mkdirSync(path.dirname(configFile), { recursive: true });
+  fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
+}
+const docugateToken = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), ".docugate", "credentials.json"), "utf8")).token; } catch { return null; } };
+// The room goes to phones only once the relay has let this PC in (signed in, and allowed).
+let relayOn = false, relayEver = false;
+const relayInfo = () => (relayEver ? { url: RELAY, room: config.room } : null);
+
+/** A call from the relay, answered by this same server so the rules are one set. Pairing is Wi-Fi only. */
+async function viaRelay(m) {
+  let u;
+  try { u = new URL(typeof m.path === "string" && m.path.length <= 2000 ? m.path : "/x", "http://127.0.0.1"); } catch { u = new URL("http://127.0.0.1/x"); }
+  // Check the path as the server will see it: "/api/x/../pair" is "/api/pair".
+  if (!u.pathname.startsWith("/api/") || u.pathname.startsWith("/api/pair")) return { status: 404, data: { error: "Not found" } };
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}${u.pathname}${u.search}`, {
+      method: m.body ? "POST" : "GET",
+      headers: { "content-type": "application/json", authorization: `Bearer ${String(m.token ?? "")}` },
+      body: m.body ? JSON.stringify(m.body) : undefined,
+    });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  } catch (e) { return { status: 502, data: { error: String(e.message ?? e) } }; }
+}
+
+/** Never throws: the Wi-Fi server must keep running whatever happens to the relay. */
+function startRelay(wait = 2000) {
+  const token = docugateToken();
+  if (!token || typeof WebSocket !== "function") return setTimeout(startRelay, 60000); // `docugate login` may run later
+  let ws, done = false, alive = true;
+  const again = () => {
+    if (done) return;
+    done = true; relayOn = false; clearInterval(beat);
+    try { ws?.close(); } catch {}
+    setTimeout(() => startRelay(Math.min(wait * 2, 60000)), wait);
+  };
+  // A socket idle for hours behind a router can die without a close: no pong in 30s, connect again.
+  const beat = setInterval(() => { if (!alive) return again(); alive = false; try { ws.send("ping"); } catch { again(); } }, 30000);
+  try { ws = new WebSocket(`${RELAY}/pc?room=${config.room}`, { headers: { authorization: `Bearer ${token}` } }); }
+  catch { return again(); }
+  ws.onopen = () => { wait = 2000; if (!relayEver) console.log("Anywhere access is on: paired phones reach this PC off the Wi-Fi too."); relayOn = relayEver = true; };
+  ws.onmessage = async (e) => {
+    alive = true;
+    if (e.data === "pong") return;
+    let m; try { m = JSON.parse(String(e.data)); } catch { return; }
+    if (typeof m?.from !== "string") return;
+    const answer = await viaRelay(m);
+    try { ws.send(JSON.stringify({ to: m.from, id: m.id, ...answer })); } catch {}
+  };
+  ws.onerror = () => {};
+  ws.onclose = again;
+}
+
 const files = { "/": "index.html", "/manifest.json": "manifest.json", "/icon.svg": "icon.svg" };
 const types = { ".html": "text/html; charset=utf-8", ".json": "application/manifest+json", ".svg": "image/svg+xml" };
 
@@ -264,12 +321,12 @@ http.createServer(async (req, res) => {
       sessions[hash(token)] = Date.now() + 30 * DAY;
       save();
       res.setHeader("set-cookie", `dg_remote=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}`);
-      return json(res, 200, { ok: true, token, machine: os.hostname() });
+      return json(res, 200, { ok: true, token, machine: os.hostname(), relay: relayInfo() });
     }
     if (!url.pathname.startsWith("/api/")) return json(res, 404, { error: "Not found" });
     if (!authed(req)) return json(res, 401, { error: "Pair first" });
 
-    if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: await terminals() });
+    if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: await terminals(), relay: relayInfo() });
     if (req.method === "GET" && url.pathname === "/api/read") {
       const t = url.searchParams.get("t");
       if (!(await known(t))) return json(res, 404, { error: "No such terminal" });
@@ -320,10 +377,11 @@ http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/send") {
-      const { t, text } = await body(req);
+      const { t, text, force } = await body(req);
       if (!(await known(t))) return json(res, 404, { error: "No such terminal" });
       if (typeof text !== "string" || !text.trim() || text.length > 8000) return json(res, 400, { error: "Empty or too long" });
-      await hc(["send", t, text]);
+      // force: the agent shows a question and the person is typing their own answer into it.
+      await hc(["send", ...(force === true ? ["--force"] : []), t, text]);
       return json(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/keys") {
@@ -350,4 +408,6 @@ http.createServer(async (req, res) => {
   console.log(`  (in a browser on the same Wi-Fi: ${ips.map((ip) => `http://${ip}:${PORT}`).join("  ")})`);
   console.log("Anyone on this Wi-Fi with your password can talk to your agents. Ctrl+C stops it.");
   console.log(`Paired phones stay paired for 30 days. To unpair them all, delete ${store}`);
+  if (!docugateToken()) console.log("Away from this Wi-Fi too: run `docugate login` on this PC.");
+  startRelay();
 });

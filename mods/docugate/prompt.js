@@ -168,3 +168,15 @@ Objective: What it is for.
 - UI library: 
 `;
 }
+
+// Memory: the project map every session starts from (docugate map init).
+export const MAP_INIT =
+  "Set up DocuGate's project map here: run `docugate map init` (it writes .docugate/map.md, a SessionStart hook, an AGENTS.md section and a git pre-commit hook; it never overwrites). " +
+  "If `docugate map` is unknown, the CLI is too old: say so and stop. Then read .docugate/map.md and suggest up to five lasting tips for its Notes section " +
+  "(gotchas, where things really live), and add them only after I approve.";
+
+// Harness: save a repeated task as an action (docugate actions new).
+export const SAVE_ACTION =
+  "Help me save an action: a script in this repository that agents run instead of redoing a task. Read actions/INDEX.md first (run `docugate actions init` if it is missing). " +
+  "Ask which task we repeat, find or write the script, and show it to me. Only after I approve, run `docugate actions new <name> --script <path> --does <one sentence> --use-when <task words>` (quote them in the shell), " +
+  "add `node-flags:` to the card if it needs --env-file or --import tsx, and run it once with `docugate actions run <name>`. Never save a script that prints secrets.";

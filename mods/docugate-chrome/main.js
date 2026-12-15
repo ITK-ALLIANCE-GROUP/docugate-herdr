@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, setWindowTitle, checking, hc, home, appHome, readTextFile, writeTextFile, knownAgents } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, setWindowTitle, checking, hc, home, appHome, readTextFile, writeTextFile, knownAgents, exec } from "herdr";
 
 // The owl is drawn light for dark bars; on a light theme it needs its navy copy to show.
 const isLight = (hex) => { const n = parseInt((hex ?? "#000").slice(1, 7), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140; };
@@ -40,6 +40,20 @@ function toggleSidebar() {
 // New tabs asked for from the phone (the phone server queues them in this file): opened in the
 // background with tab.new, then the file is emptied. Ids already opened are skipped.
 const opened = new Set();
+
+// Herdr starts the agent through the shell. On Windows, Windows PowerShell 5.1 (and pwsh in Legacy
+// mode) drops a bare " from a native program's argument, so "agent kit" arrived as agent kit and
+// claude read only the first words. Escape " the way the C runtime reads it back (\" and doubled
+// backslashes). pwsh 7.3+ in Standard or Windows mode quotes correctly itself, so leave it alone.
+let legacyQuoting;
+async function shellDropsQuotes() {
+  if (window()?.platform !== "windows") return false;
+  legacyQuoting ??= exec("pwsh", ["-NoProfile", "-Command", "$PSNativeCommandArgumentPassing"], { timeout: 5000 })
+    .then((r) => r.code !== 0 || /legacy/i.test(r.stdout ?? ""), () => true);
+  return legacyQuoting;
+}
+const escapeQuotes = (s) => s.replace(/(\\*)"/g, (_, bs) => `${bs}${bs}\\"`).replace(/(\\+)$/, "$1$1");
+
 async function openPhoneTabs() {
   const file = `${home()}/.docugate/phone-requests.json`;
   const text = await readTextFile(file).catch(() => null);
@@ -55,7 +69,8 @@ async function openPhoneTabs() {
     if (r.kind === "close") { run("terminal.kill", { terminal: r.terminal }); continue; }
     const argv = r.agent === "shell" ? undefined : agents.find((a) => a.key === r.agent)?.run;
     if (r.agent !== "shell" && !argv) continue; // that agent isn't installed here
-    run("tab.new", { space: r.space, ...(argv ? { argv } : {}), ...(r.task ? { task: r.task } : {}), focus: false });
+    const task = r.task && (await shellDropsQuotes()) ? escapeQuotes(r.task) : r.task;
+    run("tab.new", { space: r.space, ...(argv ? { argv } : {}), ...(task ? { task } : {}), focus: false });
   }
 }
 

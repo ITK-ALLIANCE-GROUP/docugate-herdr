@@ -86,3 +86,47 @@ export function envFiles({ tracked = "", open = "", ignored = "", history = [] }
   const rank = { tracked: 0, open: 1, ignored: 2 };
   return [...out.values()].sort((a, b) => rank[a.state] - rank[b.state] || a.path.localeCompare(b.path));
 }
+
+/** .docugate/map.md (built by `docugate map build`): its folder lines, the files to read first, and the Notes people wrote. */
+export function parseMap(text) {
+  const out = { folders: [], readFirst: [], notes: "" };
+  let section = null;
+  const notes = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const h = /^##\s+(.+?)\s*$/.exec(line);
+    if (h) { section = h[1].toLowerCase(); continue; }
+    if (section === "read first" && line.trim()) out.readFirst = line.split("·").map((s) => s.trim()).filter(Boolean);
+    if (section === "notes" && !/^<!--.*-->$/.test(line.trim())) notes.push(line);
+    const f = section === "folders" && /^- (\S+) \((\d+) files?\)(?: \[([^\]]+)\])?(?::\s*(.*))?$/.exec(line);
+    if (f) out.folders.push({ dir: f[1], files: Number(f[2]), features: f[3] ? f[3].split("; ") : [], top: f[4] ?? "" });
+  }
+  out.notes = notes.join("\n").trim();
+  return out;
+}
+
+/** An action card's `key: value` lines between --- fences (actions/<name>.md). */
+export function parseCard(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text));
+  const out = {};
+  for (const line of (m?.[1] ?? "").split(/\r?\n/)) {
+    const kv = /^([a-z-]+):\s*(.*)$/.exec(line);
+    if (kv) out[kv[1]] = kv[2].trim();
+  }
+  return out;
+}
+
+/** Action names from actions/INDEX.md ("- **name**: ..."). */
+export const actionNames = (index) => [...String(index).matchAll(/^- \*\*([a-z0-9-]+)\*\*/gm)].map((m) => m[1]);
+
+/** The last run of each action from .docugate/local/actions-log.jsonl, and how many of its runs failed. */
+export function parseRuns(text) {
+  const out = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    try {
+      const r = JSON.parse(line);
+      const prev = out[r.name] ?? { runs: 0, failed: 0 };
+      out[r.name] = { ...r, runs: prev.runs + 1, failed: prev.failed + (r.ok ? 0 : 1) };
+    } catch {}
+  }
+  return out;
+}

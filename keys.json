@@ -3,5 +3,8 @@
     "alt-g": {
       "command": "docugate-tabs:docu"
     }
+  },
+  "mod:docugate-files": {
+    "ctrl-s": "docugate-files.save"
   }
 }

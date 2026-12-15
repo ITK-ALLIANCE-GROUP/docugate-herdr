@@ -43,3 +43,15 @@ console.log('schedule ok')
   assert.deepEqual(envFiles({}), [])
   console.log('env ok')
 }
+{
+  const { parseMap, parseCard, actionNames, parseRuns } = await import('./goals.js')
+  const m = parseMap('# Project map\n\n## Read first\nAGENTS.md · goals.md\n\n## Folders\n- src/ (2 files) [Billing; Keys]: a.ts (x, y)\n- (root) (1 file)\n- …and 3 smaller folders\n\n## Notes\n<!-- tip -->\nPrices are in cents.\n')
+  assert.deepEqual(m.readFirst, ['AGENTS.md', 'goals.md'])
+  assert.deepEqual(m.folders, [{ dir: 'src/', files: 2, features: ['Billing', 'Keys'], top: 'a.ts (x, y)' }, { dir: '(root)', files: 1, features: [], top: '' }])
+  assert.equal(m.notes, 'Prices are in cents.')
+  assert.deepEqual(parseCard('---\r\nname: smoke\nuse-when: a, b\n---\nbody: no\n'), { name: 'smoke', 'use-when': 'a, b' })
+  assert.deepEqual(actionNames('# Actions\n- **site-smoke**: x\n- **b**: y\n'), ['site-smoke', 'b'])
+  const runs = parseRuns('{"name":"a","ok":false,"at":"1"}\n{"name":"a","ok":true,"at":"2"}\ntorn')
+  assert.deepEqual([runs.a.ok, runs.a.at, runs.a.runs, runs.a.failed], [true, '2', 2, 1])
+}
+console.log('map and actions ok')

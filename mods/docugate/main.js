@@ -1,13 +1,40 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { spaces, focused, exec, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand, appHome } from "herdr";
-import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY } from "./goals.js";
-import { PRIORITISE, SET_UP, SET_UP_FEATURES, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, starterFile, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS } from "./prompt.js";
+import { spaces, focused, exec, hc, agents, terminals, panes, readTextFile, writeTextFile, watchFolder, theme, checking, run, notify, nextCommand, appHome, window, openOverlay } from "herdr";
+import { parseGoals, parseChecks, renderChecks, parseIdeas, envFiles, dueAt, DAY, parseMap, parseCard, actionNames, parseRuns } from "./goals.js";
+import { PRIORITISE, WRITE_DOCS, CHECK_IDEA, CHECK_KINDS, checkPrompt, setUpFiles, starterFile, ADD_IDEA, AUDIT_IDEAS, FIND_LEAKS, SAVE_ACTION } from "./prompt.js";
 
 // Checks the Code quality tab can schedule. The schedule is personal: it lives in this mod's storage, per project.
 const CHECKS = CHECK_KINDS;
 const PERIODS = ["off", "daily", "weekly", "monthly"];
 const today = () => new Date().toDateString();
+// What picks an agent's last chat back up in its folder, by the app it reports (OSC 7501).
+const RESUME = { "claude-code": "claude --continue", codex: "codex resume --last" };
+const enabled = (key) => localStorage.getItem(key) !== "off";
+
+// Herdr starts the agent through the shell. Windows PowerShell 5.1 (and pwsh in Legacy mode) drops a bare "
+// from a program's argument, so a prompt holding quotes (checks.md items) arrived cut. Escape " the way the
+// C runtime reads it back. pwsh 7.3+ in Standard or Windows mode quotes correctly, so leave it alone.
+// Same fix as docugate-chrome/main.js.
+let legacyQuoting;
+const shellDropsQuotes = () => window()?.platform !== "windows" ? Promise.resolve(false)
+  : (legacyQuoting ??= exec("pwsh", ["-NoProfile", "-Command", "$PSNativeCommandArgumentPassing"], { timeout: 5000 })
+    .then((r) => r.code !== 0 || /legacy/i.test(r.stdout ?? ""), () => true));
+const escapeQuotes = (s) => s.replace(/(\\*)"/g, (_, bs) => `${bs}${bs}\\"`).replace(/(\\+)$/, "$1$1");
+/** Claude in plan mode in a new tab, its first message whole. */
+// open_url refuses mailto:, so the system's opener gets it, as Files' Reveal does.
+const feedback = (section) => { const platform = window()?.platform, url = `mailto:support@itkgrp.com?subject=${encodeURIComponent(`DocuGate ${section}`)}`;
+  return exec(platform === "windows" ? "explorer" : platform === "macos" ? "open" : "xdg-open", [url]).catch(() => null); };
+// Token savers: skills with a published measurement. The prompt is pasted into Claude Code to install one.
+const SAVERS = [{ id: "ponytail", name: "Ponytail", does: "Makes the agent write the least code that fully solves the task.",
+  saving: "−45% output tokens", source: "Its benchmark: 39 tasks × 5 runs, Opus 5.5, vs no skill (2026-10-07)",
+  url: "https://github.com/DietrichGebert/ponytail/blob/09c434ab73ca43761c5d8b0c5d341926c2fba710/benchmarks/results/2026-10-07-agentic.md",
+  prompt: "Install the ponytail plugin for Claude Code, only from DietrichGebert/ponytail on GitHub. Run `claude plugin marketplace add DietrichGebert/ponytail`, then `claude plugin install ponytail@ponytail`. If those commands fail, tell me to type `/plugin marketplace add DietrichGebert/ponytail` and `/plugin install ponytail@ponytail` myself. Then tell me to restart Claude Code." }];
+const short = (n) => Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : Math.abs(n) >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+
+async function openClaude(name, folder, task) {
+  run("tab.new", { name, folder, argv: ["claude", "--permission-mode", "plan"], task: (await shellDropsQuotes()) ? escapeQuotes(task) : task });
+}
 
 // The focused pane's folder (else its space's), and the machine it is on.
 function location() {
@@ -32,8 +59,16 @@ export default class DocuGate extends View {
     if (checking()) return;
     this.refreshAlarms(cx);
     // Cheap: only compares the focused folder; exec runs when it changes.
+    this.started = Date.now();
     cx.timer.every(1000, (cx) => {
       this.follow(cx);
+      this.reopenAgents();
+      this.sideAgents();
+      // Memory's timeline: on opening it, then every 30s while it is open.
+      if (localStorage.getItem("tab") === "memory" && (this.activityRoot !== this.root || Date.now() - (this.activityAt ?? 0) > 30_000)) this.loadActivity(cx);
+      if (localStorage.getItem("tab") === "memory" && localStorage.getItem("memory-tab") === "map" && this.graph?.root !== this.root && !this.graphBusy) this.mindmap("status", cx);
+      // Token savers: on opening it, then every 5 min while it is open (cached logs make it cheap).
+      if (localStorage.getItem("tab") === "savers" && Date.now() - (this.saversAt ?? 0) > 300_000) this.loadSavers(cx);
       // While signing in, pick up the link the helper left, for "Copy the link".
       if (this.loggingIn && !this.loginLink) readTextFile(`${appHome()}/data/docugate/login-link.txt`).then((l) => { if (l && this.loggingIn) { this.loginLink = l.trim(); cx.notify(); } }).catch(() => {});
     });
@@ -49,6 +84,59 @@ export default class DocuGate extends View {
         cx.notify();
       }
     });
+  }
+
+  // A reboot loses the core's terminals: each comes back as a shell in its folder, same address, and
+  // its program never runs again. Remember every agent; once at start, one back as a plain shell (no
+  // status, not an agent) gets its last chat resumed. A pane closed on purpose ends its terminal and
+  // an agent quit in its shell drops off the list, so neither comes back.
+  reopenAgents() {
+    const live = agents(), all = terminals();
+    if (!this.reopened) {
+      // Wait for the core to list its terminals and report statuses after a plain app restart.
+      if (!all.length || Date.now() - this.started < 5000) return;
+      this.reopened = true;
+      const saved = JSON.parse(localStorage.getItem("agents-open") ?? "{}");
+      if (enabled("reopen-agents")) for (const [address, app] of Object.entries(saved)) {
+        const t = all.find((x) => x.address === address && x.state === "live");
+        if (t && !t.status && !live.some((a) => a.address === address)) hc(["send", address, RESUME[app]]);
+      }
+    }
+    // Local, top-level agents only: hc send here can't reach another machine, and a sub-agent's parent restarts it.
+    const now = Object.fromEntries(live.filter((a) => RESUME[a.app] && !a.address.includes("/")
+      && !all.find((t) => t.address === a.address)?.parent).map((a) => [a.address, a.app]));
+    const text = JSON.stringify(now);
+    if (text !== this.agentsText) localStorage.setItem("agents-open", this.agentsText = text);
+  }
+
+  // Sub-agents beside the chat: a new live sub-agent of an agent on screen opens in one column right
+  // of it (attached with hc attach), stacked; the parent keeps the wider side. Its pane closes when it ends.
+  sideAgents() {
+    if (!enabled("side-agents")) return;
+    const all = terminals(), ps = panes();
+    this.sided ??= new Set(all.filter((t) => t.parent).map((t) => t.address)); // not the ones already running at start
+    for (const k of all) {
+      if (!k.parent || k.state !== "live" || k.address.includes("/") || this.sided.has(k.address)) continue;
+      this.sided.add(k.address);
+      if (ps.some((p) => p.terminal === k.address)) continue; // already kept in a pane
+      let up = k.parent, host = null; // its nearest ancestor with a pane
+      while (up && !(host = ps.find((p) => p.terminal === up && !this.side(all, p)))) up = all.find((t) => t.address === up)?.parent;
+      if (!host) continue;
+      const column = ps.filter((p) => p.tab === host.tab && this.side(all, p));
+      const argv = ["hc", "attach", k.address];
+      if (column.length) run("pane.split", { direction: "down", pane: column[column.length - 1].pane, argv });
+      else {
+        run("pane.split", { direction: "right", pane: host.pane, argv });
+        // shortcut: a fixed 220px, since panes() has no widths; size it by the window when Herdr reports one.
+        run("pane.resize", { direction: "right", pane: host.pane, px: 220 });
+      }
+    }
+  }
+
+  // A pane this mod opened for a sub-agent: its terminal runs hc attach.
+  side(all, p) {
+    const argv = all.find((t) => t.address === p.terminal)?.argv ?? [];
+    return /(^|[\\/])hc(\.exe)?$/.test(argv[0] ?? "") && argv[1] === "attach";
   }
 
   store(key, value) {
@@ -179,7 +267,7 @@ export default class DocuGate extends View {
   runCheck(check) {
     if (!this.root) return;
     this.store(`last-${check.id}`, Date.now());
-    run("tab.new", { name: check.label, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task: checkPrompt(check, this.items(check)) });
+    openClaude(check.label, this.root, checkPrompt(check, this.items(check)));
   }
 
   // One notification a day per overdue check; clicking it opens the agent. It never starts one by itself.
@@ -243,6 +331,12 @@ export default class DocuGate extends View {
     let ideas;
     [this.goals, this.features, this.checksText, ideas] = await Promise.all([read("goals.md"), read("features.md"), raw("checks.md"), raw("ideas.md")]);
     this.ideas = ideas == null ? null : parseIdeas(ideas);
+    // Agent kit: the project map and the saved actions (cards named by actions/INDEX.md), with this computer's runs.
+    const [map, index, log] = await Promise.all([raw(".docugate/map.md"), raw("actions/INDEX.md"), raw(".docugate/local/actions-log.jsonl")]);
+    this.map = map == null ? null : parseMap(map);
+    this.actions = index == null ? null
+      : (await Promise.all(actionNames(index).map(async (name) => ({ name, ...parseCard(await raw(`actions/${name}.md`) ?? "") }))));
+    this.runs = parseRuns(log ?? "");
     this.env = await this.scanEnv(root, on);
   }
 
@@ -264,7 +358,23 @@ export default class DocuGate extends View {
 
   async close() { this.watch?.cancel(); }
 
+  // A section that throws must not take the panel with it: Herdr's own error banner covers the header and
+  // its back button. Show the header, so Back still works, and the error below it.
   render() {
+    try { return this.view(); } catch (e) {
+      const t = theme();
+      return v_flex().id("root").size_full().bg(t.surface).rounded(10).border_1().border_color(t.border).px(12).py(8).gap(12)
+        .child(h_flex().items_center().gap(6).h(28)
+          .child(div().id("home").size(24).flex().items_center().justify_center().rounded(6).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { localStorage.setItem("tab", "home"); cx.notify(); })
+            .child(svg("mods/docugate/back.svg").size(14).text_color(t.muted)))
+          .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child("Docu tabs")))
+        .child(div().text_size(12).text_color(t.muted).child("This section could not be shown. Go back and open it again; if it keeps failing, send us the line below."))
+        .child(div().p(8).rounded(8).bg(t.background).text_size(11).text_color(t.error ?? t.accent).child(String(e?.message ?? e)));
+    }
+  }
+
+  view() {
     const t = theme();
     const icon = (name, color, size = 14) => svg(`mods/docugate/${name}.svg`).size(size).flex_none().text_color(color);
     const iconButton = (key, el, onClick) => div().id(key).size(24).flex().items_center().justify_center().rounded(6)
@@ -272,7 +382,7 @@ export default class DocuGate extends View {
     // The same card as the terminal and Files panes beside it.
     const card = (el) => el.size_full().bg(t.surface).rounded(10).border_1().border_color(t.border);
     const local = !!this.root && !location().on;
-    const ask = (name, task) => run("tab.new", { name, folder: this.root, argv: ["claude", "--permission-mode", "plan"], task });
+    const ask = (name, task) => openClaude(name, this.root, task);
     const button = (key, label, onClick, tip) => div().id(key).h(26).px(10).flex().items_center().rounded(6)
       .border_1().border_color(t.border).text_size(12).text_color(t.foreground)
       .hover((st) => st.bg(t.hover)).on_click(onClick)
@@ -287,7 +397,7 @@ export default class DocuGate extends View {
       harness: ["How your agents work: harnesses, skills, design skills", "Skills and harnesses like superpowers, GStack, Taste skill and Anthropic's skills"],
       memory: ["Context shared with your team, not just your sessions", "Shared goals, features and docs today; session memory tools listed beside them"],
       tools: ["Tools your agents use: browser, GitHub, docs", "Scripts and MCP servers the team shares, pinned and checked by the agent before they run"],
-      savers: ["Use fewer tokens, measured on your repo", "Ponytail, RTK and others, each with what it saved when we measured it"],
+      savers: ["Skills proven to cut tokens, and what they saved you", "Skills with a published measurement, and what each saved you"],
     };
     const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) || localStorage.getItem("tab") === "settings" ? localStorage.getItem("tab") : "home";
     const setTab = (name, cx) => { localStorage.setItem("tab", name); cx.notify(); };
@@ -347,7 +457,9 @@ export default class DocuGate extends View {
         goals: !this.goals ? "Not set up" : nowGoal ? `Now: ${nowGoal.title}` : "All done",
         features: !this.features ? "Not set up" : `${this.features.goals.length} features, ${left(this.features)} items left`,
         quality: overdue.length ? `${overdue.map((c) => c.label).join(", ")} due` : "Nothing due",
-        harness: KIT.harness[0], memory: KIT.memory[0], tools: KIT.tools[0], savers: KIT.savers[0],
+        harness: !this.actions ? "Saved actions: not set up" : `${this.actions.length} saved action${this.actions.length === 1 ? "" : "s"} agents run instead of redoing work`,
+        memory: "What your agents did here, step by step",
+        tools: KIT.tools[0], savers: KIT.savers[0],
         leaks: firedKeys ? `${firedKeys} alarm key${firedKeys > 1 ? "s" : ""} fired: rotate now` : leakSummary(this.env),
         ideas: !this.ideas ? "Not set up" : this.ideas.ranked.length ? `${this.ideas.ranked.length} ranked · top: ${this.ideas.ranked[0].idea}` : "No ideas yet",
       };
@@ -373,6 +485,9 @@ export default class DocuGate extends View {
     }
 
     if (tab === "settings") return page(this.settings(t, image));
+    if (tab === "memory") return page(this.memoryView(t));
+    if (tab === "harness") return page(buttons([["save-action", "Save an action", SAVE_ACTION]]), this.harnessView(t));
+    if (tab === "savers") return page(this.saversView(t));
     if (KIT[tab]) return page(v_flex().gap(10).p(12).rounded(8).bg(t.background)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Coming soon"))
       .child(div().text_size(12).text_color(t.muted).child(KIT[tab][1]))
@@ -400,7 +515,8 @@ export default class DocuGate extends View {
         .when(local, (el) => el.child(h_flex().id("set-up").mt(14).h(32).px(14).gap(6).items_center().rounded(8)
           .bg(t.solid).text_color(t.solid_foreground).text_size(13).font_semibold()
           .hover((st) => st.opacity(0.9))
-          .on_click((_e, cx) => { if (!this.goals && !this.features) { this.setupOpen = true; cx.notify(); } else ask(`Set up ${tab}`, features ? SET_UP_FEATURES : SET_UP); })
+          // Makes the starter file at once, no agent: you fill it in.
+          .on_click((_e, cx) => { if (!this.goals && !this.features) { this.setupOpen = true; cx.notify(); } else this.createFiles([features ? "features.md" : "goals.md"], cx); })
           .child(`Set up ${tab}`))));
     }
 
@@ -555,10 +671,19 @@ export default class DocuGate extends View {
         .child(svg(`mods/docugate/${auto ? "done" : "open"}.svg`).size(14).text_color(auto ? t.accent : t.dim))
         .child(div().text_size(12).text_color(t.foreground).child("Update automatically")))
       .when(!!this.updateNote, (el) => el.child(div().text_size(12).text_color(t.muted).child(this.updateNote)));
+    const flag = (key, text, about) => h_flex().id(key).gap(8).items_start().cursor_pointer()
+      .on_click((_e, cx) => { localStorage.setItem(key, enabled(key) ? "off" : "on"); cx.notify(); })
+      .child(svg(`mods/docugate/${enabled(key) ? "done" : "open"}.svg`).size(14).mt(1).text_color(enabled(key) ? t.accent : t.dim))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().text_size(12).text_color(t.foreground).child(text))
+        .child(div().text_size(12).text_color(t.muted).child(about)));
+    const agentFlags = v_flex().gap(10).p(12).rounded(10).bg(t.background)
+      .child(flag("reopen-agents", "Reopen agents after a restart", "When the PC shuts down, Claude and Codex chats pick up where they were. Agents you closed stay closed."))
+      .child(flag("side-agents", "Open sub-agents beside the chat", "Each new sub-agent opens in a column on the right; the main chat stays the big pane."));
     const signedOut = v_flex().gap(8).p(12).rounded(10).bg(t.background)
       .child(div().text_size(13).text_color(t.foreground).child("Not signed in"))
       .child(h_flex().child(button("p-in", this.loggingIn ? "Finish in your browser..." : "Sign in", (_e, cx) => this.startLogin(cx))));
-    const out = v_flex().gap(10).child(label("ACCOUNT")).child(this.signedIn === false ? signedOut : account).child(label("UPDATES")).child(updates);
+    const out = v_flex().gap(10).child(label("ACCOUNT")).child(this.signedIn === false ? signedOut : account).child(label("UPDATES")).child(updates).child(label("AGENTS")).child(agentFlags);
     if (this.signedIn === false) return out;
     if (!this.root || location().on) return out.child(div().text_size(12).text_color(t.muted).child("Focus a terminal in a project on this computer to set up its spaces."));
     if (!ws) return out.child(div().text_size(12).text_color(t.muted).child(this.wsBusy ? "Loading your workspaces..." : "Could not load your workspaces."));
@@ -683,6 +808,254 @@ export default class DocuGate extends View {
               .child(div().text_size(11).text_color(t.dim).child("Name it like the real keys beside it. DocuGate makes the key and adds the line to this file; you never see it. Make it fire only by testing it.")))));
         })))
       .child(div().text_size(11).text_color(t.dim).child("An alarm fires when someone tries the fake key against DocuGate. A leak where nobody tries it stays invisible, so keep rotating keys when people leave."));
+  }
+
+  // Memory's timeline: activity.mjs reads Claude Code's session logs for this project (this computer only).
+  loadActivity(cx) {
+    if (this.activityBusy || !this.root || location().on) return;
+    this.activityBusy = true;
+    const root = this.root;
+    exec("node", [`${appHome()}/mods/docugate/activity.mjs`, root], { timeout: 20000 })
+      .then((r) => { this.activity = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"); this.activityRoot = root; })
+      .catch(() => { this.activity = { error: true }; })
+      .finally(() => { this.activityBusy = false; this.activityAt = Date.now(); cx.notify(); });
+  }
+
+  // Token savers: savers.mjs compares this user's output tokens per reply before and after each install (all projects, this computer).
+  loadSavers(cx) {
+    if (this.saversBusy) return;
+    this.saversBusy = true;
+    exec("node", [`${appHome()}/mods/docugate/savers.mjs`, `${appHome()}/data/docugate/savers-cache.json`], { timeout: 180000 })
+      .then((r) => { this.savers = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"); })
+      .catch(() => { this.savers = { error: true }; })
+      .finally(() => { this.saversBusy = false; this.saversAt = Date.now(); cx.notify(); });
+  }
+
+  saversView(t) {
+    const toggle = (key) => (_e, cx) => { this.open = { ...this.open, [key]: !this.open?.[key] }; cx.notify(); };
+    const small = (key, label, onClick) => div().id(key).h(26).px(10).flex().items_center().rounded(6).border_1().border_color(t.border)
+      .text_size(12).text_color(t.foreground).hover((st) => st.bg(t.hover)).on_click(onClick).child(label);
+    const date = (at) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
+    // Empty state: a small graphic, one line, a More info disclosure and Feedback.
+    const empty = (key, line, info) => v_flex().gap(8).pt(4).items_center()
+      .child(image("mods/docugate/empty.svg").w(84).h(64))
+      .child(div().text_size(12).text_color(t.foreground).text_center().child(line))
+      .child(h_flex().gap(6)
+        .child(h_flex().id(`${key}-info`).h(26).px(8).gap(4).items_center().rounded(6).text_size(12).text_color(t.muted)
+          .hover((st) => st.text_color(t.foreground)).on_click(toggle(`${key}-info`))
+          .child(svg(`mods/docugate/${this.open?.[`${key}-info`] ? "chevron-down" : "chevron"}.svg`).size(12).flex_none().text_color(t.muted)).child("More info"))
+        .child(small(`${key}-feedback`, "Feedback", () => feedback(`Token savers: ${line}`))))
+      .when(!!this.open?.[`${key}-info`], (el) => el.child(div().w_full().text_size(11).text_color(t.muted).child(info)));
+    const chart = (daily) => {
+      const max = Math.max(1, ...daily.map((d) => Math.abs(d.saved))), neg = daily.some((d) => d.saved < 0), H = neg ? 32 : 56;
+      const bar = (d, up) => { const h = Math.round((Math.max(0, up ? d.saved : -d.saved) / max) * H); return div().w_full().h(h).bg(up ? t.accent : t.error ?? t.muted); };
+      return v_flex().gap(4)
+        .child(h_flex().gap(1).items_end().children(daily.map((d) => v_flex().id(`day-${d.day}`).flex_1()
+          .tooltip(`${date(d.day)}: ${d.saved < 0 ? `${short(-d.saved)} more` : `${short(d.saved)} saved`}`)
+          .child(v_flex().h(H).justify_end().child(bar(d, true))).child(div().h(1).bg(t.border))
+          .when(neg, (el) => el.child(v_flex().h(H).child(bar(d, false)))))))
+        .child(h_flex().text_size(11).text_color(t.dim).child(div().flex_1().child(date(daily[0].day))).child(date(daily[daily.length - 1].day)));
+    };
+    const mine = (s) => {
+      const m = this.savers?.skills?.[s.id];
+      if (!this.savers) return div().text_size(12).text_color(t.dim).child("Reading your Claude Code logs…");
+      if (this.savers.error) return empty(s.id, "Could not read your Claude Code logs.", "Token savers reads ~/.claude/projects on this computer. Check that the folder exists and Node is on the PATH.");
+      if (!m || m.status === "not-installed") return null;
+      const how = `Measured from your Claude Code logs on this computer, every project: output tokens per reply on each day after the install (${date(m.installedAt)}), against your replies before it. The install day counts on neither side. A number shows once each side has 200 replies over 5 days. Your tasks differ from day to day, so it is a comparison, not a controlled test.`;
+      if (m.status === "no-baseline") return empty(s.id, "Not enough sessions from before you installed it.",
+        `${how} Before the install your logs hold ${m.before.replies} replies over ${m.before.days} day${m.before.days === 1 ? "" : "s"}; Claude Code deletes old logs after 30 days by default.`);
+      if (m.status === "waiting") return empty(s.id, "Measuring. Keep using it for a few more days.", `${how} Since the install: ${m.after.replies} replies over ${m.after.days} days.`);
+      return v_flex().gap(8)
+        .child(h_flex().gap(6).items_end()
+          .child(div().text_size(20).font_semibold().text_color(m.total < 0 ? t.error ?? t.foreground : t.foreground).child(short(Math.abs(m.total))))
+          .child(div().pb(3).text_size(12).text_color(t.muted).child(m.total < 0 ? "more output tokens than before" : "output tokens saved")))
+        .child(div().text_size(11).text_color(t.muted).child(`Per reply: ${m.perReply.before} before, ${m.perReply.after} since`))
+        .child(chart(m.daily))
+        .child(h_flex().id(`${s.id}-info`).gap(4).items_center().text_size(12).text_color(t.muted).hover((st) => st.text_color(t.foreground)).on_click(toggle(`${s.id}-info`))
+          .child(svg(`mods/docugate/${this.open?.[`${s.id}-info`] ? "chevron-down" : "chevron"}.svg`).size(12).flex_none().text_color(t.muted)).child("How it's measured"))
+        .when(!!this.open?.[`${s.id}-info`], (el) => el.child(div().text_size(11).text_color(t.muted).child(how)));
+    };
+    return v_flex().gap(10).children(SAVERS.map((s) => {
+      const installed = this.savers?.skills?.[s.id]?.installedAt, saved = mine(s);
+      return v_flex().gap(10).p(12).rounded(10).bg(t.background)
+        .child(v_flex().gap(2)
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(s.name))
+            .when(!!installed, (el) => el.child(div().text_size(11).text_color(t.done).child("Installed"))))
+          .child(div().text_size(12).text_color(t.muted).child(s.does)))
+        .child(v_flex().gap(2)
+          .child(div().text_size(16).font_semibold().text_color(t.foreground).child(s.saving))
+          .child(div().id(`${s.id}-source`).text_size(11).text_color(t.muted).underline().cursor_pointer().hover((st) => st.text_color(t.foreground))
+            .on_click((_e, cx) => cx.open_url(s.url)).child(s.source)))
+        .child(h_flex().child(small(`${s.id}-copy`, this.copiedSaver === s.id ? "Copied, paste it into Claude Code" : "Copy install prompt",
+          (_e, cx) => { cx.write_to_clipboard(s.prompt); this.copiedSaver = s.id; cx.notify(); })))
+        .when(!!saved, (el) => el.child(div().h(1).bg(t.border)).child(saved));
+    }));
+  }
+
+  // Mind map: graphify, as it is. Its state, and build/install through mindmap.mjs (the build is code only: no AI, no tokens).
+  mindmap(cmd, cx) {
+    const root = this.root;
+    if (!root || location().on || this.graphBusy) return;
+    this.graphBusy = cmd; cx.notify();
+    exec("node", [`${appHome()}/mods/docugate/mindmap.mjs`, cmd, root], { timeout: 15 * 60_000 })
+      .then((r) => JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"), () => ({ error: "mindmap helper failed" }))
+      .then((g) => {
+        if (cmd === "install") return this.graphBusy = null, this.mindmap("status", cx);
+        this.graph = { ...g, root }; this.graphBusy = null; cx.notify();
+      });
+  }
+
+  // Memory: three tabs. Actions: how the agent works. Mind map: graphify's map of the repo. Activity: what it did.
+  memoryView(t) {
+    const toggle = (key) => (_e, cx) => { this.open = { ...this.open, [key]: !this.open?.[key] }; cx.notify(); };
+    const sub = ["actions", "map", "activity"].includes(localStorage.getItem("memory-tab")) ? localStorage.getItem("memory-tab") : "actions";
+    const tabs = h_flex().gap(4).p(2).rounded(8).bg(t.background)
+      .children([["actions", "Actions"], ["map", "Mind map"], ["activity", "Activity"]].map(([k, label]) =>
+        div().id(`mem-${k}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).text_size(12).cursor_pointer()
+          .bg(sub === k ? t.raised : t.background).text_color(sub === k ? t.foreground : t.muted)
+          .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { localStorage.setItem("memory-tab", k); cx.notify(); }).child(label)));
+    const note = (text) => div().text_size(12).text_color(t.dim).child(text);
+    const local = !!this.root && !location().on;
+    const mine = this.activityRoot === this.root ? this.activity : null;
+    let body;
+    if (!local) body = note("Focus a terminal in a project on this computer.");
+    else if (sub === "map") body = this.mapTab(t);
+    else if (!mine) body = note("Reading...");
+    else if (mine.error) body = note("Could not read Claude Code's logs.");
+    else if (sub === "activity") body = mine.tasks?.length ? v_flex().gap(2).children(mine.tasks.map((task, i) => this.taskView(t, task, i === 0, toggle))) : note("No Claude Code sessions here yet.");
+    else body = this.actionsTab(t, mine);
+    return v_flex().gap(12).child(tabs).child(body);
+  }
+
+  // Actions: every tool call of the last sessions, by the means it used, biggest first. Click one to see
+  // its recent calls: what each did (its own description, the command, the page) and when.
+  actionsTab(t, mine) {
+    const tools = mine.tools ?? [];
+    if (!tools.length) return div().text_size(12).text_color(t.dim).child("No sessions here yet.");
+    const max = tools[0].count;
+    const hhmm = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    return v_flex().gap(6)
+      .child(div().text_size(11).text_color(t.dim).child(`Last ${mine.sessions} sessions`))
+      .children(tools.map((g) => {
+        const key = `tool-${g.group}`, open = !!this.open?.[key];
+        return v_flex().gap(6).pb(open ? 6 : 0)
+          .child(v_flex().id(key).gap(4).px(6).py(6).rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
+            .on_click((_e, cx) => { this.open = { ...this.open, [key]: !open }; cx.notify(); })
+            .child(h_flex().gap(8).items_center()
+              .child(svg(`mods/docugate/${open ? "chevron-down" : "chevron"}.svg`).size(12).flex_none().text_color(t.muted))
+              .child(div().flex_1().text_size(13).font_semibold().text_color(t.foreground).child(g.group))
+              .child(div().text_size(12).text_color(t.muted).child(String(g.count))))
+            .child(div().ml(20).h(4).rounded(2).bg(t.background).child(div().h(4).rounded(2).bg(t.accent).w(Math.max(4, Math.round(200 * g.count / max)))))
+            .child(div().ml(20).text_size(12).text_color(t.muted).child(g.items.map(([name, n]) => `${name} ${n}`).join(" · "))))
+          .when(open, (el) => el.child(v_flex().gap(2).ml(12).pl(10).border_l(2).border_color(t.border)
+            .children((g.recent ?? []).map((c) => h_flex().gap(6).items_center().min_h(20)
+              .child(div().flex_none().px(6).py(1).rounded(4).bg(t.raised).text_size(11).text_color(t.foreground).child(c.name))
+              .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(c.what ? t.muted : t.dim).child(c.what || "—"))
+              .child(div().flex_none().text_size(11).text_color(t.dim).child(hhmm(c.at)))))));
+      }));
+  }
+
+  // Mind map: install graphify, build its map of this repo (code only, free), open graphify's own graph.html.
+  mapTab(t) {
+    const g = this.graph?.root === this.root ? this.graph : null;
+    const busy = this.graphBusy;
+    const action = (key, label, onClick) => div().id(key).h(30).px(12).flex().items_center().rounded(8).text_size(12).font_semibold()
+      .bg(t.solid).text_color(t.solid_foreground).hover((st) => st.opacity(0.9)).on_click(onClick).child(label);
+    const ghost = (key, label, onClick) => div().id(key).h(30).px(12).flex().items_center().rounded(8).text_size(12)
+      .border_1().border_color(t.border).text_color(t.foreground).hover((st) => st.bg(t.hover)).on_click(onClick).child(label);
+    const line = (text, color = t.muted) => div().text_size(12).text_color(color).child(text);
+    // A Herdr window, drawn like this panel: graphify's groups, parts and links.
+    const open = () => openOverlay({ mod: "docugate-mindmap", props: { root: this.root }, kind: "window", key: "docugate-mindmap", width: 0.8, height: 0.8 });
+    if (!g) return line(busy ? "Checking..." : "Loading...");
+    if (busy === "install") return line("Installing graphify...");
+    if (busy === "build") return v_flex().gap(4).child(line("Building the map...", t.foreground)).child(line("Reads the code only, no AI and no tokens. Then your agents use it instead of searching. A big repo takes a minute or two."));
+    if (!g.installed) return v_flex().gap(10)
+      .child(line("The mind map is graphify: it maps every file, function and link in the repo."))
+      .child(h_flex().child(action("graph-install", "Install graphify", (_e, cx) => this.mindmap("install", cx))));
+    if (!g.built) return v_flex().gap(10)
+      .child(line("No map of this repo yet."))
+      .child(h_flex().child(action("graph-build", "Build the map", (_e, cx) => this.mindmap("build", cx))))
+      .when(!!g.error, (el) => el.child(line(g.error, t.error ?? t.accent)));
+    const stale = g.head && g.commit && g.head !== g.commit;
+    return v_flex().gap(12)
+      .child(h_flex().gap(16)
+        .children([["files and symbols", g.nodes], ["links", g.edges], ["groups", g.communities]].filter(([, n]) => n != null).map(([label, n]) =>
+          v_flex().child(div().text_size(16).font_semibold().text_color(t.foreground).child(n.toLocaleString())).child(div().text_size(11).text_color(t.dim).child(label)))))
+      .child(line(stale ? `Built at ${g.commit}; the code has moved on since.` : `Up to date with ${g.commit ?? "the code"}.`, stale ? t.accent : t.dim))
+      .child(h_flex().gap(6)
+        .child(action("graph-open", "Open the mind map", () => open()))
+        .child(ghost("graph-build", "Rebuild", (_e, cx) => this.mindmap("build", cx))))
+      .when(!!g.error, (el) => el.child(line(g.error, t.error ?? t.accent)));
+  }
+
+  // One task: its title and a short line, and when open only the steps that changed something;
+  // everything read or looked at folds into one "Looked around" line.
+  taskView(t, task, first, toggle) {
+    const key = `task-${task.id}`, open = this.open?.[key] ?? first;
+    const hhmm = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const day = (at) => { if (!at) return ""; const d = new Date(at), ago = Math.round((new Date(new Date().toDateString()) - new Date(d.toDateString())) / DAY);
+      return `${ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hhmm(at)}`; };
+    const steps = task.steps, edits = new Set(steps.filter((s) => s.kind === "edit").map((s) => s.file)).size;
+    const tests = steps.filter((s) => s.kind === "test"), lastTest = tests[tests.length - 1];
+    const meta = [day(task.start), edits && `${edits} file${edits > 1 ? "s" : ""}`, lastTest && (lastTest.ok ? "tests ✓" : "tests ✗")].filter(Boolean).join(" · ");
+    // Reads, look-arounds and plain commands in a row become one counted line.
+    const rows = [];
+    for (const s of steps) {
+      const quiet = s.kind === "read" || s.kind === "look" || s.kind === "run", last = rows[rows.length - 1];
+      if (quiet && last?.kind === "quiet") last.n += s.kind === "read" ? s.files || 1 : 1;
+      else rows.push(quiet ? { kind: "quiet", n: s.kind === "read" ? s.files || 1 : 1 } : s);
+    }
+    const all = this.open?.[`${key}-all`], shown = all ? rows : rows.slice(-15);
+    const bad = t.error ?? t.accent;
+    const dim = (text) => div().flex_none().text_size(11).text_color(t.dim).child(text);
+    const row = (s) => {
+      const r = h_flex().gap(6).items_center().min_h(20);
+      const text = (str, color = t.foreground) => div().flex_1().min_w(0).truncate().text_size(12).text_color(color).child(str);
+      if (s.kind === "quiet") return r.child(text(`Looked around · ${s.n}`, t.dim));
+      if (s.kind === "ask") return r.child(div().flex_none().text_size(12).text_color(t.accent).child("You")).child(text(s.text, t.muted));
+      if (s.kind === "edit") return r.child(text(s.file)).child(dim(`+${s.plus} −${s.minus}`));
+      if (s.kind === "test") return r.child(text("Tests")).child(div().flex_none().text_size(11).text_color(s.ok ? t.done : bad).child(s.note || (s.ok ? "passed" : "failed")));
+      if (s.kind === "agent") return r.child(text(`Sub-agent: ${s.text}`));
+      return r.child(text(s.text)).child(dim("shipped"));
+    };
+    return v_flex().gap(4)
+      .child(h_flex().id(key).px(6).py(6).gap(8).items_center().rounded(6).cursor_pointer().hover((st) => st.bg(t.hover)).on_click(toggle(key))
+        .child(svg(`mods/docugate/${open ? "chevron-down" : "chevron"}.svg`).size(12).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(task.title))
+        .child(dim(meta).text_color(lastTest && !lastTest.ok ? bad : t.dim)))
+      .when(open, (el) => el.child(v_flex().gap(2).ml(12).pl(10).pb(6).border_l(2).border_color(t.border)
+        .when(rows.length > shown.length, (el) => el.child(div().id(`${key}-more`).text_size(11).text_color(t.muted).cursor_pointer()
+          .hover((st) => st.text_color(t.foreground)).on_click(toggle(`${key}-all`)).child(`Show ${rows.length - shown.length} earlier`)))
+        .children(shown.map(row))));
+  }
+
+  // Harness: saved actions an agent runs instead of redoing a task. Each is pinned; a changed script will not run until re-pinned.
+  harnessView(t) {
+    if (!this.actions) return div().text_size(12).text_color(t.muted).child("No saved actions yet. Save a script your team runs often; agents check the list before a task and run it instead of redoing the work.");
+    const local = !!this.root && !location().on;
+    const toggle = (key) => (_e, cx) => { this.open = { ...this.open, [key]: !this.open?.[key] }; cx.notify(); };
+    const ago = (at) => { const d = Math.floor((Date.now() - Date.parse(at)) / DAY); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+    return v_flex().gap(2)
+      .child(div().pb(6).text_size(12).text_color(t.muted).child("Agents read this list at the start of every session and run a match instead of redoing the work. Replace a script here and every agent uses the new one from its next session."))
+      .children(this.actions.map((a) => {
+        const key = `act-${a.name}`, open = !!this.open?.[key], last = this.runs?.[a.name];
+        return v_flex().gap(6).pb(open ? 8 : 0)
+          .child(h_flex().id(key).min_h(40).px(6).py(6).gap(10).items_center().rounded(6).hover((st) => st.bg(t.hover)).on_click(toggle(key))
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(div().text_size(13).text_color(t.foreground).child(a.name))
+              .child(div().text_size(11).text_color(last && !last.ok ? t.accent : t.muted).when(!open, (el) => el.truncate())
+                .child(last ? `Last run ${ago(last.at)}: ${last.ok ? "ok" : "failed"}${last.failed ? ` · ${last.failed} of ${last.runs} failed` : ""}` : "Not run on this computer yet"))))
+          .when(open, (el) => el.child(v_flex().gap(4).pl(6)
+            .child(div().text_size(12).text_color(t.foreground).child(a.does ?? ""))
+            .when(!!a["use-when"], (el) => el.child(div().text_size(11).text_color(t.muted).child(`Use when: ${a["use-when"]}`)))
+            .child(div().text_size(11).text_color(t.muted).child(`${a.kind ?? "?"} · ${a.script ?? "no script"}${a.owner ? ` · ${a.owner}` : ""}`))
+            .child(div().text_size(11).text_color(t.dim).child(`Saves: ${a.saves || "not measured yet"}`))
+            .when(local && a.kind !== "browser-js", (el) => el.child(h_flex().pt(2).child(div().id(`run-${a.name}`).h(26).px(10).flex().items_center().rounded(6)
+              .border_1().border_color(t.border).text_size(12).text_color(t.foreground).hover((st) => st.bg(t.hover))
+              .on_click(() => run("tab.new", { name: a.name, folder: this.root, argv: ["docugate", "actions", "run", a.name] }))
+              .tooltip("Runs the pinned script in a new tab; refuses it if the script changed since it was pinned").child("Run"))))));
+      }));
   }
 
   // Ideas: ideas.md's ranked table, best first; open one for why and its next step. Dropped ones fold away.
