@@ -4,12 +4,15 @@
 // Opened from the sidebar's Add machine (`mod.open docugate-phone`). It never sends you to Herdr's ssh dialog:
 // Add machine here means this PC, found by the phone app.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { hc, exec, home, appHome, readTextFile, writeTextFile, theme, props, closeOverlay, run } from "herdr";
 
 // Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
 let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
+
+import * as fs from "fs/promises";
+import { qrSvg } from "./qr.js";
 
 const CONFIG = () => `${home()}/.docugate/remote.json`;
 const SERVER = () => `${appHome()}/mods/docugate-phone/server/server.mjs`;
@@ -89,8 +92,23 @@ export default class PhoneAdd extends View {
     cx.spawn(async (cx) => {
       const r = await exec(await node(), [SERVER(), "--check"], { timeout: 15000 }).catch(() => null);
       try { this.health = JSON.parse(r?.stdout ?? ""); } catch { this.health = null; }
+      await this.makeQr();
       cx.notify();
     });
+  }
+
+  /** A QR code with this PC's addresses, for the app's "Scan the QR code" (no address to type). */
+  async makeQr() {
+    const a = this.health?.addresses ?? [];
+    const ips = (a.some((x) => x.answers) ? a.filter((x) => x.answers) : a).map((x) => x.ip).slice(0, 4);
+    if (!ips.length) { this.qr = null; return; }
+    // A dot folder, so writing here doesn't reload the mod; a new name per code, so the image isn't cached stale.
+    const dir = "mods/docugate-phone/.cache", name = `${dir}/qr-${ips.join("_").replace(/\./g, "-")}.svg`;
+    try {
+      await fs.mkdir(`${appHome()}/${dir}`, { recursive: true });
+      await fs.writeFile(`${appHome()}/${name}`, qrSvg(`docugate-remote:${ips.join(",")}`));
+      this.qr = name;
+    } catch { this.qr = null; }
   }
 
   close() { closeOverlay(props().overlay); }
@@ -154,6 +172,12 @@ export default class PhoneAdd extends View {
         .child(v_flex().gap(2)
           .child(this.row(t, "dp-this", this.current, this.state === "saved" ? "Saved. Your phone can see it in the DocuGate app" : "This PC · your phone can see it in the DocuGate app",
             this.button(t, "dp-change", "Change", (_e, cx) => { this.view = "form"; this.state = "idle"; this.password.focus(); cx.notify(); }))))
+        .when(Boolean(this.qr), (el) => el.child(h_flex().gap(14).items_center().p(12).rounded(8).bg(t.background).border_1().border_color(t.border)
+          .child(image(this.qr).size(132).flex_none())
+          .child(v_flex().gap(4).flex_1()
+            .child(div().text_size(12.5).font_medium().child("Connect with your phone's camera"))
+            .child(div().text_size(12).line_height("18px").text_color(t.muted)
+              .child("In the DocuGate app, tap Connect your PC, then Scan the QR code. Then type this PC's password.")))))
         .when(Boolean(this.health), (el) => el.child(this.helpPhone(t)))
         .child(h_flex().justify_end()
           .child(this.button(t, "dp-done", "Done", () => this.close(), true)));
