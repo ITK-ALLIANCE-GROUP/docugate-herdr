@@ -1,7 +1,8 @@
 // A lazy file browser for the focused pane's folder: edits text files, previews images.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, appHome, checking, nextCommand } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, appHome, checking, nextCommand, terminalRows } from "herdr";
+import { selectedPath, cellsText } from "./selpath.js";
 import * as fs from "fs/promises";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -55,7 +56,19 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
+/** The file named by the text selected in the focused terminal (a path Claude printed), relative to root. */
+function selectionPath(root) {
+  const f = focused(), sel = f?.selection;
+  if (!f?.terminal || !sel) return null;
+  const [a, b] = sel.start.row < sel.end.row || (sel.start.row === sel.end.row && sel.start.col <= sel.end.col) ? [sel.start, sel.end] : [sel.end, sel.start];
+  if (b.row - a.row > 2) return null; // a path, not a paragraph
+  // shortcut: wide characters (CJK, emoji) before the path shift columns; good enough for paths in English output.
+  const r = terminalRows(f.terminal, a.row, b.row - a.row + 1);
+  return r ? selectedPath(cellsText(r.rows, a, b), root) : null;
+}
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+// Git prints "C:/Users/x" while the pane may say "c:\Users\x": one spelling for the change marks.
+const markKey = (p) => window()?.platform === "windows" ? p.replace(/\\/g, "/").toLowerCase() : p;
 
 // DocuGate: a copy of Herdr's shipped Files mod (Apache-2.0) with a right-click menu on each file and folder.
 /** Shows the file selected in the system's file manager (folders open themselves). Local files only. */
@@ -63,10 +76,18 @@ function reveal(full, dir) {
   const platform = window()?.platform;
   if (platform === "windows") {
     const p = full.replace(/\//g, "\\");
-    return exec("explorer", dir ? [p] : [`/select,${p}`]).catch(() => null);
+    // Two arguments: as one, a path with spaces is quoted whole ("/select,C:\\a b") and explorer opens Documents.
+    return exec("explorer", dir ? [p] : ["/select,", p]).catch(() => null);
   }
   if (platform === "macos") return exec("open", dir ? [full] : ["-R", full]).catch(() => null);
   return exec("xdg-open", [dir ? full : full.replace(/\/[^/]*$/, "") || "/"]).catch(() => null);
+}
+/** Opens a folder or file in VS Code through its vscode:// link, so no shell or PATH lookup is needed. */
+function openInCode(full) {
+  const p = full.replace(/\\/g, "/");
+  const url = `vscode://file${p.startsWith("/") ? "" : "/"}${encodeURI(p)}`;
+  const platform = window()?.platform;
+  return exec(platform === "windows" ? "explorer" : platform === "macos" ? "open" : "xdg-open", [url]).catch(() => null);
 }
 /** Opens a new email to support in the system's mail app, as Reveal opens folders. */
 function feedback(state) {
@@ -235,7 +256,7 @@ export default class Files extends View {
           if (request.urgent && request.after > started) context.catchUp = true;
           if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
             const xy = entry.slice(0, 2);
-            marks[under(root, entry.slice(3))] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+            marks[markKey(under(root, entry.slice(3)))] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
           }
         } else {
           context.watchAt = Date.now();
@@ -374,7 +395,7 @@ export default class Files extends View {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[markKey(under(this.root, path))];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.menu = null; entry.dir ? this.toggle(path, cx) : this.show(path, cx); })
         .on_mouse_down("right", (_e, cx) => { this.menu = this.menu === path ? null : path; this.copied = null; cx.notify(); })
@@ -408,6 +429,7 @@ export default class Files extends View {
     const state = !d?.code ? null : d.on ? "Read-only" : d.saving ? "Saving" : d.dirty ? "Save" : null;
     const back = cx => { if (d?.dirty) d.leaving = true; else this.show(null); };
     const root = this.root?.split(/[\\/]/).pop();
+    const picked = this.root && !this.on ? selectionPath(this.root) : null;
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -416,9 +438,14 @@ export default class Files extends View {
         .when(Boolean(d), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { back(cx); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child(d ? d.path.split("/").pop() : "Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(d ? "" : root ?? ""))
+        .when(Boolean(this.root) && !this.on, el => el.child(this.button("files-code", "VS Code", () => openInCode(d ? d.full : this.root), t)))
         .when(Boolean(state), el => el.child(state === "Save"
           ? this.button("files-save", "Save", cx => this.save(cx), t, true)
           : div().text_size(12).text_color(t.dim).child(state))))
+      .when(Boolean(picked) && picked !== d?.path, el => el.child(h_flex().id("files-picked").flex_none().h(34).px(12).gap(8).items_center()
+        .border_b(1).border_color(t.border).text_size(12)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(picked))
+        .child(this.button("files-open-picked", "Open", cx => { if (d?.dirty) d.leaving = true; else this.show(picked, cx); }, t, true))))
       .when(!d, el => {
         const empty = !this.error && !this.loading && !this.entries.get("")?.length;
         if (this.error) return el.child(this.empty("folder", "Can't list this folder", this.error, t, this.button("files-retry", "Retry", cx => this.refresh(cx), t)));
