@@ -6,5 +6,9 @@
   },
   "mod:docugate-files": {
     "ctrl-s": "docugate-files.save"
+  },
+  "terminal": {
+    "ctrl-v": "terminal.paste",
+    "ctrl-shift-v": "terminal.paste"
   }
 }
