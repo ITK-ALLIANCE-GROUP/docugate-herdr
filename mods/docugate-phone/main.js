@@ -119,10 +119,12 @@ export default class PhoneAdd extends View {
     })));
     if (!ips.length) return box.child(line("This PC is not on a network. Join the same Wi-Fi as your phone."));
     box.child(line(`In the app, tap Type the address and enter ${ips.map((ip) => `${ip}`).join(" or ")}.`));
-    if (h.firewall) box.child(line(`${h.firewall.maybe ? "If a firewall is on, it" : "The firewall (" + h.firewall.name + ")"} blocks the phone. Run this in a terminal:`))
+    if (h.firewall) box.child(line(`${h.firewall.maybe ? "If a firewall is on, it" : "The firewall (" + h.firewall.name + ")"} blocks the phone. Allow it opens a terminal that runs this and asks for your password:`))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).p(6).rounded(6).bg(t.raised).text_size(11.5).font_family("monospace").child(h.firewall.fix))
-        .child(this.button(t, "dp-copy", this.copied ? "Copied" : "Copy", (_e, cx) => { cx.write_to_clipboard(h.firewall.fix); this.copied = true; cx.notify(); })));
+        .child(this.button(t, "dp-copy", this.copied ? "Copied" : "Copy", (_e, cx) => { cx.write_to_clipboard(h.firewall.fix); this.copied = true; cx.notify(); }))
+        // A terminal, not pkexec: many desktops (Omarchy included) run no polkit agent to ask for the password.
+        .child(this.button(t, "dp-allow", "Allow it", () => { this.close(); run("tab.new", { name: "Allow DocuGate phone", argv: ["sh", "-c", `${h.firewall.fix}; echo; echo "Press Enter to close."; read _`] }); }, true)));
     return box.child(line("Some Wi-Fi (guest or office networks) keeps devices apart: then use a home network or your phone's hotspot."));
   }
 
