@@ -818,7 +818,7 @@ export default class DocuGate extends View {
     if (this.activityBusy || !this.root || location().on) return;
     this.activityBusy = true;
     const root = this.root;
-    exec("node", [`${appHome()}/mods/docugate/activity.mjs`, root], { timeout: 20000 })
+    node().then((n) => exec(n, [`${appHome()}/mods/docugate/activity.mjs`, root], { timeout: 20000 }))
       .then((r) => { this.activity = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"); this.activityRoot = root; })
       .catch(() => { this.activity = { error: true }; })
       .finally(() => { this.activityBusy = false; this.activityAt = Date.now(); cx.notify(); });
@@ -828,7 +828,7 @@ export default class DocuGate extends View {
   loadSavers(cx) {
     if (this.saversBusy) return;
     this.saversBusy = true;
-    exec("node", [`${appHome()}/mods/docugate/savers.mjs`, `${appHome()}/data/docugate/savers-cache.json`], { timeout: 180000 })
+    node().then((n) => exec(n, [`${appHome()}/mods/docugate/savers.mjs`, `${appHome()}/data/docugate/savers-cache.json`], { timeout: 180000 }))
       .then((r) => { this.savers = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"); })
       .catch(() => { this.savers = { error: true }; })
       .finally(() => { this.saversBusy = false; this.saversAt = Date.now(); cx.notify(); });
@@ -901,7 +901,7 @@ export default class DocuGate extends View {
     const root = this.root;
     if (!root || location().on || this.graphBusy) return;
     this.graphBusy = cmd; cx.notify();
-    exec("node", [`${appHome()}/mods/docugate/mindmap.mjs`, cmd, root], { timeout: 15 * 60_000 })
+    node().then((n) => exec(n, [`${appHome()}/mods/docugate/mindmap.mjs`, cmd, root], { timeout: 15 * 60_000 }))
       .then((r) => JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"), () => ({ error: "mindmap helper failed" }))
       .then((g) => {
         if (cmd === "install") return this.graphBusy = null, this.mindmap("status", cx);

@@ -5,7 +5,10 @@
 // Opened by Docu tabs → Memory → Mind map. Props: { root, overlay }.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, appHome, theme, props, closeOverlay, checking } from "herdr";
+import { exec, appHome, theme, props, closeOverlay, checking, readTextFile } from "herdr";
+
+// Herdr opened from the app menu may lack nvm's PATH: use the Node the installer ran with.
+let nodeP; const node = () => nodeP ??= readTextFile(`${appHome()}/data/docugate/node-path`).then((p) => p?.trim() || "node").catch(() => "node");
 
 // The sphere's drawing square, in px.
 const SIDE = 520;
@@ -43,7 +46,7 @@ export default class MindMap extends View {
 
   ask(args) {
     const [cmd, ...rest] = args;
-    return exec("node", [`${appHome()}/mods/docugate/mindmap.mjs`, cmd, props()?.root, ...rest], { timeout: 60_000 })
+    return node().then((n) => exec(n, [`${appHome()}/mods/docugate/mindmap.mjs`, cmd, props()?.root, ...rest], { timeout: 60_000 }))
       .then((r) => JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"), () => ({ error: "Could not read the map." }));
   }
 
