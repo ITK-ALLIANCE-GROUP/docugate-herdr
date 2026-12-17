@@ -33,6 +33,15 @@ const SAVERS = [{ id: "ponytail", name: "Ponytail", does: "Makes the agent write
   saving: "−45% output tokens", source: "Its benchmark: 39 tasks × 5 runs, Opus 5.5, vs no skill (2026-10-07)",
   url: "https://github.com/DietrichGebert/ponytail/blob/09c434ab73ca43761c5d8b0c5d341926c2fba710/benchmarks/results/2026-10-07-agentic.md",
   prompt: "Install the ponytail plugin for Claude Code, only from DietrichGebert/ponytail on GitHub. Run `claude plugin marketplace add DietrichGebert/ponytail`, then `claude plugin install ponytail@ponytail`. If those commands fail, tell me to type `/plugin marketplace add DietrichGebert/ponytail` and `/plugin install ponytail@ponytail` myself. Then tell me to restart Claude Code." }];
+// Tools: Claude Code plugins installed with one click (`claude plugin`), each with how to use it once it is in.
+const TOOLS = [
+  { id: "caveman", name: "Caveman", repo: "JuliusBrussee/caveman", plugin: "caveman@caveman",
+    does: "Your agent answers short, like a caveman. Code stays exact. Fewer tokens to read and pay for.",
+    use: [["/caveman", "turn it on in a chat"], ["/ultracave", "even shorter"], ["normal mode", "say it to turn it off"]] },
+  { id: "humanizer", name: "Humanizer", repo: "blader/humanizer", plugin: "humanizer@humanizer",
+    does: "Rewrites text so it stops sounding like AI: posts, docs, emails, READMEs.",
+    use: [["Humanize this: <text>", "rewrite pasted text"], ["Humanize the prose in docs/post.md", "fix a file"], ["/humanizer", "the same, as a command"]] },
+];
 const short = (n) => Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : Math.abs(n) >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
 async function openClaude(name, folder, task) {
@@ -72,6 +81,8 @@ export default class DocuGate extends View {
       if (localStorage.getItem("tab") === "memory" && localStorage.getItem("memory-tab") === "map" && this.graph?.root !== this.root && !this.graphBusy) this.mindmap("status", cx);
       // Token savers: on opening it, then every 5 min while it is open (cached logs make it cheap).
       if (localStorage.getItem("tab") === "savers" && Date.now() - (this.saversAt ?? 0) > 300_000) this.loadSavers(cx);
+      // Tools: which are installed, on opening it, then every minute while it is open.
+      if (localStorage.getItem("tab") === "tools" && Date.now() - (this.toolsAt ?? 0) > 60_000) this.loadTools(cx);
       // While signing in, pick up the link the helper left, for "Copy the link".
       if (this.loggingIn && !this.loginLink) readTextFile(`${appHome()}/data/docugate/login-link.txt`).then((l) => { if (l && this.loggingIn) { this.loginLink = l.trim(); cx.notify(); } }).catch(() => {});
     });
@@ -399,7 +410,7 @@ export default class DocuGate extends View {
     const KIT = {
       harness: ["How your agents work: harnesses, skills, design skills", "Skills and harnesses like superpowers, GStack, Taste skill and Anthropic's skills"],
       memory: ["Context shared with your team, not just your sessions", "Shared goals, features and docs today; session memory tools listed beside them"],
-      tools: ["Tools your agents use: browser, GitHub, docs", "Scripts and MCP servers the team shares, pinned and checked by the agent before they run"],
+      tools: ["Caveman, Humanizer: one click to install", "Skills for Claude Code, installed with one click"],
       savers: ["Skills proven to cut tokens, and what they saved you", "Skills with a published measurement, and what each saved you"],
     };
     const tab = SECTIONS.some(([k]) => k === localStorage.getItem("tab")) || localStorage.getItem("tab") === "settings" ? localStorage.getItem("tab") : "home";
@@ -491,6 +502,7 @@ export default class DocuGate extends View {
     if (tab === "memory") return page(this.memoryView(t));
     if (tab === "harness") return page(buttons([["save-action", "Save an action", SAVE_ACTION]]), this.harnessView(t));
     if (tab === "savers") return page(this.saversView(t));
+    if (tab === "tools") return page(this.toolsView(t));
     if (KIT[tab]) return page(v_flex().gap(10).p(12).rounded(8).bg(t.background)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Coming soon"))
       .child(div().text_size(12).text_color(t.muted).child(KIT[tab][1]))
@@ -822,6 +834,57 @@ export default class DocuGate extends View {
       .then((r) => { this.activity = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() || "{}"); this.activityRoot = root; })
       .catch(() => { this.activity = { error: true }; })
       .finally(() => { this.activityBusy = false; this.activityAt = Date.now(); cx.notify(); });
+  }
+
+  // Tools: which plugins Claude Code has, from `claude plugin list` (null: Claude Code not found).
+  loadTools(cx) {
+    this.toolsAt = Date.now();
+    exec("claude", ["plugin", "list"], { timeout: 20000 })
+      .then((r) => { this.toolList = r.code === 0 ? r.stdout : null; }, () => { this.toolList = null; })
+      .finally(() => { this.toolsRead = true; cx?.notify(); });
+  }
+
+  // One click: add the plugin's marketplace (already there is fine), then install it.
+  async installTool(tool, cx) {
+    this.toolBusy = { ...this.toolBusy, [tool.id]: "Installing…" }; cx.notify();
+    let why = "";
+    try {
+      await exec("claude", ["plugin", "marketplace", "add", tool.repo], { timeout: 120000 });
+      const r = await exec("claude", ["plugin", "install", tool.plugin], { timeout: 180000 });
+      if (r.code !== 0) why = (r.stderr || r.stdout || "").trim().split(/\r?\n/).pop();
+    } catch (e) { why = String(e?.message ?? e); }
+    this.toolBusy = { ...this.toolBusy, [tool.id]: why ? `Failed: ${why}` : "Installed. Restart Claude Code to use it." };
+    this.loadTools(cx);
+  }
+
+  toolsView(t) {
+    const btn = (key, label, onClick, solid) => div().id(key).h(28).px(12).flex().items_center().rounded(6).text_size(12).font_semibold()
+      .when(solid, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!solid, (el) => el.border_1().border_color(t.border).text_color(t.foreground))
+      .hover((st) => st.opacity(0.9)).on_click(onClick).child(label);
+    return v_flex().gap(10)
+      .when(this.toolsRead && this.toolList == null, (el) => el.child(div().p(10).rounded(8).bg(t.background).text_size(12).text_color(t.muted)
+        .child("Claude Code wasn't found on this computer, so one-click install can't run. Use Copy install command and paste it in a terminal.")))
+      .children(TOOLS.map((s) => {
+        const installed = !!this.toolList?.includes(s.plugin), busy = this.toolBusy?.[s.id];
+        const cmd = `claude plugin marketplace add ${s.repo} && claude plugin install ${s.plugin}`;
+        return v_flex().gap(10).p(12).rounded(10).bg(t.background)
+          .child(v_flex().gap(2)
+            .child(h_flex().gap(8).items_center()
+              .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child(s.name))
+              .when(installed, (el) => el.child(div().text_size(11).text_color(t.done).child("Installed"))))
+            .child(div().text_size(12).text_color(t.muted).child(s.does)))
+          .child(v_flex().gap(4)
+            .child(div().text_size(11).font_semibold().text_color(t.dim).child("HOW TO USE IT"))
+            .children(s.use.map(([say, what]) => h_flex().gap(8).items_center()
+              .child(div().px(6).py(1).rounded(4).bg(t.hover).text_size(12).text_color(t.foreground).child(say))
+              .child(div().text_size(12).text_color(t.muted).child(what)))))
+          .child(h_flex().gap(6).flex_wrap()
+            .when(!installed, (el) => el.child(btn(`${s.id}-install`, busy === "Installing…" ? busy : "Install", (_e, cx) => { if (busy !== "Installing…") this.installTool(s, cx); }, true)))
+            .child(btn(`${s.id}-copy`, this.copiedTool === s.id ? "Copied" : "Copy install command",
+              (_e, cx) => { cx.write_to_clipboard(cmd); this.copiedTool = s.id; cx.notify(); }))
+            .child(btn(`${s.id}-src`, "Source", (_e, cx) => cx.open_url(`https://github.com/${s.repo}`))))
+          .when(!!busy && busy !== "Installing…", (el) => el.child(div().text_size(12).text_color(busy.startsWith("Failed") ? t.error ?? t.accent : t.done).child(busy)));
+      }));
   }
 
   // Token savers: savers.mjs compares this user's output tokens per reply before and after each install (all projects, this computer).
